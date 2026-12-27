@@ -3737,7 +3737,7 @@ class binary_encoder;
 class compressor {
  public:
   static bool load(istream& is, binary_decoder& data);
-  static bool save(ostream& os, const binary_encoder& enc);
+  static bool save(ostream& os, const binary_encoder& enc, int level = 5);
 };
 
 } // namespace utils
@@ -21578,7 +21578,9 @@ bool trainer_morphodita_parsito::train_parser(const vector<sentence>& training, 
       enc.add_str("nn_versioned");
       parsito::parser_nn_trainer::train(transition_system, transition_oracle, single_root, embeddings, parser_nodes,
                                         parameters, 1, train_trees, heldout_trees, enc);
-      compressor::save(os, enc);
+      const char* fast = std::getenv("UDPIPE_FAST_SAVE");
+      if (!compressor::save(os, enc, fast && std::strcmp(fast, "1") == 0 ? 1 : 5))
+        return error.assign("Cannot compress parser model"), false;
     }
   }
 
@@ -27610,12 +27612,13 @@ static void LzmaFree(void* /*p*/, void *address) { delete[] (char*) address; }
 static lzma::ISzAlloc lzmaAllocator = { LzmaAlloc, LzmaFree };
 #endif // UFAL_CPPUTILS_COMPRESSOR_LZMA_ALLOCATOR_H
 
-bool compressor::save(ostream& os, const binary_encoder& enc) {
+bool compressor::save(ostream& os, const binary_encoder& enc, int level) {
   size_t uncompressed_size = enc.data.size(), compressed_size = 2 * enc.data.size() + 100;
   vector<unsigned char> compressed(compressed_size);
 
   lzma::CLzmaEncProps props;
   lzma::LzmaEncProps_Init(&props);
+  props.level = level;
   unsigned char props_encoded[LZMA_PROPS_SIZE];
   size_t props_encoded_size = LZMA_PROPS_SIZE;
 
