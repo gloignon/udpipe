@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #ifdef __APPLE__
 #include <dispatch/dispatch.h>
 #endif
@@ -3737,7 +3738,7 @@ class binary_encoder;
 class compressor {
  public:
   static bool load(istream& is, binary_decoder& data);
-  static bool save(ostream& os, const binary_encoder& enc);
+  static bool save(ostream& os, const binary_encoder& enc, int level = 5);
 };
 
 } // namespace utils
@@ -16803,6 +16804,8 @@ void parser_nn_trainer::train(const string& transition_system_name, const string
   for (size_t i = 0; i < train.size(); i++)
     permutation.push_back(permutation.size());
 
+  const auto loop_start = std::chrono::steady_clock::now();
+  double fit_seconds = 0;
   for (int iteration = 1; network_trainer.next_iteration(); iteration++) {
     // Train on training data
     shuffle(permutation.begin(), permutation.end(), generator);
@@ -17030,7 +17033,9 @@ void parser_nn_trainer::train(const string& transition_system_name, const string
     };
 
     Rcpp::Rcout << "Iteration " << iteration << ": ";
+    const auto iteration_start = std::chrono::steady_clock::now();
     training();
+    fit_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - iteration_start).count();
     Rcpp::Rcout << "training logprob " << scientific << setprecision(4) << atomic_logprob;
 
     // Evaluate heldout data if present
@@ -17060,6 +17065,8 @@ void parser_nn_trainer::train(const string& transition_system_name, const string
     Rcpp::Rcout << endl;
   }
 
+  const double loop_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - loop_start).count();
+  Rcpp::Rcout << "Timing fit " << fit_seconds << " loop " << loop_seconds << endl;
   if (parameters.early_stopping && heldout_best_iteration > 0) {
     Rcpp::Rcout << "Using early stopping -- choosing network from iteration " << heldout_best_iteration << endl;
     parser.network = heldout_best_network;
@@ -21576,9 +21583,15 @@ bool trainer_morphodita_parsito::train_parser(const vector<sentence>& training, 
       // Train the parser
       binary_encoder enc;
       enc.add_str("nn_versioned");
+      const auto parser_start = std::chrono::steady_clock::now();
       parsito::parser_nn_trainer::train(transition_system, transition_oracle, single_root, embeddings, parser_nodes,
                                         parameters, 1, train_trees, heldout_trees, enc);
-      compressor::save(os, enc);
+      const char* fast = std::getenv("UDPIPE_FAST_SAVE");
+      const auto save_start = std::chrono::steady_clock::now();
+      if (!compressor::save(os, enc, fast && std::strcmp(fast, "1") == 0 ? 1 : 5))
+        return error.assign("Cannot compress parser model"), false;
+      Rcpp::Rcout << "Timing parser " << std::chrono::duration<double>(save_start - parser_start).count()
+                  << " save " << std::chrono::duration<double>(std::chrono::steady_clock::now() - save_start).count() << endl;
     }
   }
 
@@ -27610,12 +27623,13 @@ static void LzmaFree(void* /*p*/, void *address) { delete[] (char*) address; }
 static lzma::ISzAlloc lzmaAllocator = { LzmaAlloc, LzmaFree };
 #endif // UFAL_CPPUTILS_COMPRESSOR_LZMA_ALLOCATOR_H
 
-bool compressor::save(ostream& os, const binary_encoder& enc) {
+bool compressor::save(ostream& os, const binary_encoder& enc, int level) {
   size_t uncompressed_size = enc.data.size(), compressed_size = 2 * enc.data.size() + 100;
   vector<unsigned char> compressed(compressed_size);
 
   lzma::CLzmaEncProps props;
   lzma::LzmaEncProps_Init(&props);
+  props.level = level;
   unsigned char props_encoded[LZMA_PROPS_SIZE];
   size_t props_encoded_size = LZMA_PROPS_SIZE;
 
