@@ -10,6 +10,7 @@
 #include <dispatch/dispatch.h>
 #endif
 #include <cassert>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -13269,6 +13270,16 @@ bool gru_tokenizer_network_trainer<D>::train(unsigned url_email_tokenizer, unsig
                                              const vector<tokenized_sentence>& heldout, binary_encoder& enc, string& error) {
   if (segment < 10) return error.assign("Segment size must be at least 10!"), false;
 
+  using clock = std::chrono::steady_clock;
+  double forward = 0, backward = 0, optimizer = 0, evaluation = 0;
+  auto start = clock::now();
+  auto elapsed = [&] {
+    auto now = clock::now();
+    double seconds = std::chrono::duration<double>(now - start).count();
+    start = now;
+    return seconds;
+  };
+
   unsigned characters = 0;
   for (auto&& sentence : data)
     characters += sentence.sentence.size();
@@ -13347,6 +13358,7 @@ bool gru_tokenizer_network_trainer<D>::train(unsigned url_email_tokenizer, unsig
           break;
       training_offset += training_shift;
 
+      start = clock::now();
       // Forward pass
       for (unsigned i = 0; i < segment; i++) {
         chosen_embeddings[i] = &embeddings.at(instance_input[i].chr);
@@ -13407,6 +13419,7 @@ bool gru_tokenizer_network_trainer<D>::train(unsigned url_email_tokenizer, unsig
         logprob += log(output.w[output.outcome]);
       }
 
+      forward += elapsed();
       // Backward pass
       for (auto&& output : instance_output)
         for (int j = 0; j < 3; j++)
@@ -13469,6 +13482,7 @@ bool gru_tokenizer_network_trainer<D>::train(unsigned url_email_tokenizer, unsig
         }
       }
 
+      backward += elapsed();
       // Update the weights
       if (batch_size == 1 ||
           instance+1 == instances ||
@@ -13488,9 +13502,11 @@ bool gru_tokenizer_network_trainer<D>::train(unsigned url_email_tokenizer, unsig
         projection_fwd.update_weights(learning_rate_biased);
         projection_bwd.update_weights(learning_rate_biased);
       }
+      optimizer += elapsed();
     }
     if (learning_rate_final && learning_rate_final != learning_rate_initial)
       learning_rate = exp(((epochs - epoch - 2) * log(learning_rate_initial) + (epoch + 1) * log(learning_rate_final)) / (epochs - 1));
+    start = clock::now();
 
     // Evaluate
     Rcpp::Rcout << "Epoch " << epoch+1 << ", logprob: " << scientific << setprecision(4) << logprob
@@ -13509,10 +13525,12 @@ bool gru_tokenizer_network_trainer<D>::train(unsigned url_email_tokenizer, unsig
       }
       if (early_stopping && best_combined_f1 && epoch - best_combined_f1_epoch > 30) {
         Rcpp::Rcout << endl << "Stopping after 30 iterations of not improving sum of sentence and token f1." << endl;
+        evaluation += elapsed();
         break;
       }
     }
     Rcpp::Rcout << endl;
+    evaluation += elapsed();
   }
 
   // Choose best network if desired
@@ -13525,6 +13543,7 @@ bool gru_tokenizer_network_trainer<D>::train(unsigned url_email_tokenizer, unsig
     this->projection_bwd = best_combined_f1_network.projection_bwd;
   }
 
+  start = clock::now();
   // Encode the network
   enc.add_1B(1);
   enc.add_1B(D);
@@ -13539,6 +13558,9 @@ bool gru_tokenizer_network_trainer<D>::train(unsigned url_email_tokenizer, unsig
   save_matrix(this->projection_fwd, enc);
   save_matrix(this->projection_bwd, enc);
 
+  Rcpp::Rcout << setprecision(6) << "Timing tokenizer forward=" << forward << " backward=" << backward
+              << " optimizer=" << optimizer << " evaluation=" << evaluation
+              << " encode=" << elapsed() << " s" << endl;
   return true;
 }
 
@@ -13731,7 +13753,11 @@ bool gru_tokenizer_trainer::train(unsigned url_email_tokenizer, unsigned segment
     enc.add_4B(unknown_char.second);
   }
 
+  auto save_start = std::chrono::steady_clock::now();
   if (!compressor::save(os, enc)) return error.assign("Cannot save gru_tokenizer_factory!"), false;
+  Rcpp::Rcout << "Timing tokenizer compression="
+              << std::chrono::duration<double>(std::chrono::steady_clock::now() - save_start).count()
+              << " s" << endl;
   return true;
 }
 
