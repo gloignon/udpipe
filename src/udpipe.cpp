@@ -15622,9 +15622,17 @@ void neural_network_trainer::propagate(const vector<embedding>& embeddings, cons
       if (embedding_ids && (*embedding_ids)[i] >= 0) {
         const float* embedding = embeddings[i].weight((*embedding_ids)[i]);
         for (unsigned dimension = embeddings[i].dimension; dimension; dimension--, embedding++, index++)
-          if (w.input_dropout.empty() || !w.input_dropout[index])
-            for (auto&& j : w.hidden_kept)
-              w.hidden_layer[j] += *embedding * network.weights[0][index][j];
+          if (w.input_dropout.empty() || !w.input_dropout[index]) {
+            const auto& row = network.weights[0][index];
+            if (w.hidden_dropout.empty()) {
+              // Independent lanes allow SIMD without changing the sum order.
+              for (unsigned j = 0; j < hidden_layer_size; ++j)
+                w.hidden_layer[j] += *embedding * row[j];
+            } else {
+              for (auto&& j : w.hidden_kept)
+                w.hidden_layer[j] += *embedding * row[j];
+            }
+          }
       } else {
         index += embeddings[i].dimension;
       }
@@ -15809,9 +15817,15 @@ void neural_network_trainer::backpropagate_template(vector<embedding>& embedding
             if (error_embedding)
               for (auto&& j : w.hidden_kept)
                 *error_embedding += network.weights[0][index][j] * w.error_hidden[j];
-            if (w.weights_batch[0][index].empty()) w.weights_batch[0][index].resize(hidden_layer_size);
-            for (auto&& j : w.hidden_kept)
-              w.weights_batch[0][index][j] += *embedding * w.error_hidden[j];
+            auto& gradient = w.weights_batch[0][index];
+            if (gradient.empty()) gradient.resize(hidden_layer_size);
+            if (w.hidden_dropout.empty()) {
+              for (size_t j = 0; j < hidden_layer_size; ++j)
+                gradient[j] += *embedding * w.error_hidden[j];
+            } else {
+              for (auto&& j : w.hidden_kept)
+                gradient[j] += *embedding * w.error_hidden[j];
+            }
           }
       } else {
         index += embeddings[i].dimension;
