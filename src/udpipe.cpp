@@ -5,6 +5,9 @@
 
 #include <algorithm>
 #include <atomic>
+#ifdef __APPLE__
+#include <dispatch/dispatch.h>
+#endif
 #include <cassert>
 #include <cmath>
 #include <cstddef>
@@ -16794,13 +16797,11 @@ void parser_nn_trainer::train(const string& transition_system_name, const string
       double logprob = 0;
 
       // Data for structured prediction
-      tree t_eval;
-      configuration conf_eval(single_root);
-      vector<vector<int>> nodes_embeddings_eval;
-      vector<int>  extracted_nodes_eval;
-      vector<const vector<int>*>  extracted_embeddings_eval;
       vector<unsigned> transitions_eval;
-      vector<float> hidden_layer_eval, outcomes_eval;
+#ifdef __APPLE__
+      const char* threads = std::getenv("UDPIPE_PARSER_THREADS");
+      const bool use_workers = threads && std::strcmp(threads, "2") == 0;
+#endif
 
       for (unsigned current_index; (current_index = atomic_index++) < permutation.size();) {
         const tree& gold = train[permutation[current_index]];
@@ -16900,53 +16901,79 @@ void parser_nn_trainer::train(const string& transition_system_name, const string
             int best = 0;
             int best_uas = -1;
             tree_oracle->interesting_transitions(conf, transitions_eval);
-            for (auto&& transition : transitions_eval) {
-              t_eval = t;
-              conf_eval = conf;
-              conf_eval.t = &t_eval;
-              nodes_embeddings_eval = nodes_embeddings;
-
-              // Perform probed transition
-              int child = parser.system->perform(conf_eval, transition);
-              if (child >= 0)
-                for (size_t i = 0; i < parser.embeddings.size(); i++) {
-                  parser.values[i].extract(t_eval.nodes[child], word);
-                  nodes_embeddings_eval[child][i] = parser.embeddings[i].lookup_word(word, word_buffer);
-                }
-
-              // Train the network
-              while (!conf_eval.final()) {
-                // Extract nodes
-                parser.nodes.extract(conf_eval, extracted_nodes_eval);
-                extracted_embeddings_eval.resize(extracted_nodes_eval.size());
-                for (size_t i = 0; i < extracted_nodes_eval.size(); i++)
-                  extracted_embeddings_eval[i] = extracted_nodes_eval[i] >= 0 ? &nodes_embeddings_eval[extracted_nodes_eval[i]] : nullptr;
-
-                // Classify using neural network
-                parser.network.propagate(parser.embeddings, extracted_embeddings_eval, hidden_layer_eval, outcomes_eval, nullptr, false);
-
-                // Find most probable applicable transition
-                int network_best = -1;
-                for (unsigned i = 0; i < outcomes_eval.size(); i++)
-                  if (parser.system->applicable(conf_eval, i) && (network_best < 0 || outcomes_eval[i] > outcomes_eval[network_best]))
-                    network_best = i;
-
-                // Perform the best transition
-                int child = parser.system->perform(conf_eval, network_best);
-
-                // If a node was linked, recompute its embeddings as deprel has changed
+            // Candidate rollouts read the same model but use private parser state.
+            vector<int> scores(transitions_eval.size());
+            auto evaluate = [&](size_t first, size_t stride) {
+              string word, word_buffer;
+              tree t_eval;
+              configuration conf_eval(single_root);
+              vector<vector<int>> nodes_embeddings_eval;
+              vector<int>  extracted_nodes_eval;
+              vector<const vector<int>*>  extracted_embeddings_eval;
+              vector<float> hidden_layer_eval, outcomes_eval;
+              for (size_t pos = first; pos < transitions_eval.size(); pos += stride) {
+                const unsigned transition = transitions_eval[pos];
+                t_eval = t;
+                conf_eval = conf;
+                conf_eval.t = &t_eval;
+                nodes_embeddings_eval = nodes_embeddings;
+  
+                // Perform probed transition
+                int child = parser.system->perform(conf_eval, transition);
                 if (child >= 0)
                   for (size_t i = 0; i < parser.embeddings.size(); i++) {
                     parser.values[i].extract(t_eval.nodes[child], word);
                     nodes_embeddings_eval[child][i] = parser.embeddings[i].lookup_word(word, word_buffer);
                   }
+  
+                // Train the network
+                while (!conf_eval.final()) {
+                  // Extract nodes
+                  parser.nodes.extract(conf_eval, extracted_nodes_eval);
+                  extracted_embeddings_eval.resize(extracted_nodes_eval.size());
+                  for (size_t i = 0; i < extracted_nodes_eval.size(); i++)
+                    extracted_embeddings_eval[i] = extracted_nodes_eval[i] >= 0 ? &nodes_embeddings_eval[extracted_nodes_eval[i]] : nullptr;
+  
+                  // Classify using neural network
+                  parser.network.propagate(parser.embeddings, extracted_embeddings_eval, hidden_layer_eval, outcomes_eval, nullptr, false);
+  
+                  // Find most probable applicable transition
+                  int network_best = -1;
+                  for (unsigned i = 0; i < outcomes_eval.size(); i++)
+                    if (parser.system->applicable(conf_eval, i) && (network_best < 0 || outcomes_eval[i] > outcomes_eval[network_best]))
+                      network_best = i;
+  
+                  // Perform the best transition
+                  int child = parser.system->perform(conf_eval, network_best);
+  
+                  // If a node was linked, recompute its embeddings as deprel has changed
+                  if (child >= 0)
+                    for (size_t i = 0; i < parser.embeddings.size(); i++) {
+                      parser.values[i].extract(t_eval.nodes[child], word);
+                      nodes_embeddings_eval[child][i] = parser.embeddings[i].lookup_word(word, word_buffer);
+                    }
+                }
+  
+                int uas = 0;
+                for (unsigned i = 1; i < gold.nodes.size(); i++)
+                  uas += gold.nodes[i].head == t_eval.nodes[i].head;
+                scores[pos] = uas;
               }
-
-              int uas = 0;
-              for (unsigned i = 1; i < gold.nodes.size(); i++)
-                uas += gold.nodes[i].head == t_eval.nodes[i].head;
-
-              if (uas > best_uas) best = transition, best_uas = uas;
+            };
+#ifdef __APPLE__
+            if (use_workers && transitions_eval.size() > 1) {
+              dispatch_apply_f(2, DISPATCH_APPLY_AUTO, &evaluate, [](void* ctx, size_t part) {
+                (*static_cast<decltype(evaluate)*>(ctx))(part, 2);
+              });
+            } else
+#endif
+              evaluate(0, 1);
+            // Resolve ties in the original oracle order.
+            for (size_t pos = 0; pos < transitions_eval.size(); ++pos) {
+              if (scores[pos] > best_uas) {
+                best = transitions_eval[pos];
+                best_uas = scores[pos];
+              }
             }
 
             // Propagate
