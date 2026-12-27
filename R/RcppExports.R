@@ -17,8 +17,8 @@ udp_tokenise_tag_parse <- function(udmodel, x, docid, annotation_tokenizer, anno
     .Call('_udpipefast_udp_tokenise_tag_parse', PACKAGE = 'udpipefast', udmodel, x, docid, annotation_tokenizer, annotation_tagger, annotation_parser, log_every, current_time, output_format)
 }
 
-udp_tokenise_tag_parse_basic <- function(udmodel, x, docid, annotation_tokenizer, annotation_tagger, annotation_parser, log_every, current_time) {
-    .Call('_udpipefast_udp_tokenise_tag_parse_basic', PACKAGE = 'udpipefast', udmodel, x, docid, annotation_tokenizer, annotation_tagger, annotation_parser, log_every, current_time)
+udp_tokenise_tag_parse_basic <- function(udmodel, x, docid, annotation_tokenizer, annotation_tagger, annotation_parser, log_every, current_time, metal = FALSE) {
+    .Call('_udpipefast_udp_tokenise_tag_parse_basic', PACKAGE = 'udpipefast', udmodel, x, docid, annotation_tokenizer, annotation_tagger, annotation_parser, log_every, current_time, metal)
 }
 
 na_locf <- function(x) {

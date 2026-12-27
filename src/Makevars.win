@@ -1,0 +1,2 @@
+PKG_CPPFLAGS = -DSTRICT_R_HEADERS
+OBJECTS = RcppExports.o rcpp_dependency_parsing_utils.o rcpp_phrases.o rcpp_udpipe.o udpipe.o

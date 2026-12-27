@@ -2,6 +2,10 @@
 #include <fstream>
 #include <memory>
 #include "udpipe.h"
+namespace ufal { namespace udpipe {
+bool parse_batch(const model*, std::vector<sentence>&, std::string&);
+}}
+
 
 /*
  * Functionalities to tokenise, tag and do dependency parsing based on a model
@@ -77,14 +81,26 @@ Rcpp::List udp_tokenise_tag_parse(SEXP udmodel, Rcpp::StringVector x, Rcpp::Stri
 
 
 
+static Rcpp::StringVector nullable_column(const std::vector<std::string>& values,
+                                          const std::vector<std::string>* token_ids = nullptr) {
+  Rcpp::StringVector column(values.size());
+  for (size_t i = 0; i < values.size(); ++i) {
+    // Multiword rows retain an empty misc field.
+    if (values[i].empty() && (!token_ids || (*token_ids)[i].find('-') == std::string::npos))
+      column[i] = NA_STRING;
+    else column[i] = values[i];
+  }
+  return column;
+}
+
 // [[Rcpp::export]]
-Rcpp::List udp_tokenise_tag_parse_basic(SEXP udmodel, Rcpp::StringVector x, Rcpp::StringVector docid, 
+Rcpp::List udp_tokenise_tag_parse_basic(SEXP udmodel, Rcpp::StringVector x, Rcpp::StringVector docid,
                                   std::string annotation_tokenizer,
                                   std::string annotation_tagger,
                                   std::string annotation_parser,
-                                  int log_every, Rcpp::Function current_time) {
+                                  int log_every, Rcpp::Function current_time, bool metal = false) {
   Rcpp::XPtr<ufal::udpipe::model> languagemodel(udmodel);
-  
+
   // Handle default and none input to tokenizer, tagger, parser
   std::string pipeline_tokenizer = annotation_tokenizer;
   std::string pipeline_tagger = annotation_tagger;
@@ -99,10 +115,10 @@ Rcpp::List udp_tokenise_tag_parse_basic(SEXP udmodel, Rcpp::StringVector x, Rcpp
   }else if (pipeline_parser.compare("default") == 0){
     pipeline_parser = ufal::udpipe::pipeline::DEFAULT;
   }
-  
+
   // Set up pipeline: tokenizer, tagger and dependency parser, output format conllu
   ufal::udpipe::pipeline languagemodel_pipeline = ufal::udpipe::pipeline(languagemodel, pipeline_tokenizer, pipeline_tagger, pipeline_parser, "conllu");
-  
+
   // Put character data in a stream
   std::string error;
   std::string doc_id;
@@ -114,38 +130,77 @@ Rcpp::List udp_tokenise_tag_parse_basic(SEXP udmodel, Rcpp::StringVector x, Rcpp
   } else {
     reader.reset(ufal::udpipe::input_format::new_input_format(languagemodel_pipeline.input));
   }
-  
-  Rcpp::StringVector    out_doc_id;
-  Rcpp::IntegerVector   out_sentence_id;
-  Rcpp::IntegerVector   out_term_id;
-  //Rcpp::IntegerVector out_start;
-  //Rcpp::IntegerVector out_end;
-  Rcpp::StringVector    out_token_id;
-  Rcpp::StringVector    out_form;
-  Rcpp::StringVector    out_lemma;
-  Rcpp::StringVector    out_upos;
-  Rcpp::StringVector    out_xpos;
-  Rcpp::StringVector    out_feats;
-  Rcpp::IntegerVector   out_head;
-  Rcpp::StringVector    out_dep_rel;
-  //Rcpp::StringVector  out_deps;
-  Rcpp::StringVector    out_misc;
-  // Rcpp::Function setEncoding("Encoding<-");
-  // setEncoding(out_doc_id, "UTF-8");
-  // setEncoding(out_token_id, "UTF-8");
-  // setEncoding(out_form, "UTF-8");
-  // setEncoding(out_lemma, "UTF-8");
-  // setEncoding(out_upos, "UTF-8");
-  // setEncoding(out_xpos, "UTF-8");
-  // setEncoding(out_feats, "UTF-8");
-  // setEncoding(out_dep_rel, "UTF-8");
-  // setEncoding(out_misc, "UTF-8");
+
+  // Grow native buffers geometrically and materialize each R column once.
+  std::vector<std::string> out_doc_id;
+  std::vector<int> out_sentence_id;
+  std::vector<int> out_term_id;
+  std::vector<std::string> out_token_id;
+  std::vector<std::string> out_form;
+  std::vector<std::string> out_lemma;
+  std::vector<std::string> out_upos;
+  std::vector<std::string> out_xpos;
+  std::vector<std::string> out_feats;
+  std::vector<int> out_head;
+  std::vector<std::string> out_dep_rel;
+  std::vector<std::string> out_misc;
+
+  auto emit = [&](const ufal::udpipe::sentence& s, const std::string& doc_id, int sentence_id) {
+    size_t multiword_token = 0;
+    for(int idx = 1; idx < ((int)(s.words.size())); idx++){
+      if (multiword_token < s.multiword_tokens.size() && idx == s.multiword_tokens[multiword_token].id_first) {
+        // add multi-word token: only token_id, form and misc known for multi-word tokens
+        out_doc_id.push_back(doc_id);
+        out_sentence_id.push_back(sentence_id);
+        out_term_id.push_back(idx + multiword_token);
+        out_token_id.push_back(std::to_string(s.multiword_tokens[multiword_token].id_first) + '-' + std::to_string(s.multiword_tokens[multiword_token].id_last));
+        out_form.push_back(s.multiword_tokens[multiword_token].form);
+        out_misc.push_back(s.multiword_tokens[multiword_token].misc);
+        multiword_token++;
+        out_lemma.emplace_back();
+        out_upos.emplace_back();
+        out_xpos.emplace_back();
+        out_feats.emplace_back();
+        out_head.push_back(NA_INTEGER);
+        out_dep_rel.emplace_back();
+      }
+      out_doc_id.push_back(doc_id);
+      out_sentence_id.push_back(sentence_id);
+      out_term_id.push_back(idx + multiword_token);
+      out_token_id.push_back(std::to_string(s.words[idx].id));
+      out_form.push_back(s.words[idx].form);
+      out_lemma.push_back(s.words[idx].lemma);
+      out_upos.push_back(s.words[idx].upostag);
+      out_xpos.push_back(s.words[idx].xpostag);
+      out_feats.push_back(s.words[idx].feats);
+      if(s.words[idx].head >= 0) out_head.push_back(s.words[idx].head); else out_head.push_back(NA_INTEGER);
+      out_dep_rel.push_back(s.words[idx].deprel);
+      out_misc.push_back(s.words[idx].misc);
+    }
+  };
+
+#ifdef __APPLE__
+  const bool batch = metal && annotation_parser == "default" && annotation_tokenizer == "tokenizer";
+#else
+  const bool batch = false;
+#endif
+  std::vector<ufal::udpipe::sentence> sentences;
+  std::vector<std::pair<int, int>> positions;
+  auto flush = [&]() {
+    if (sentences.empty()) return;
+    if (!ufal::udpipe::parse_batch(languagemodel_pipeline.m, sentences, error)) Rcpp::stop(error);
+    for (size_t r = 0; r < sentences.size(); ++r)
+      emit(sentences[r], Rcpp::as<std::string>(docid[positions[r].first]), positions[r].second);
+    sentences.clear();
+    positions.clear();
+    Rcpp::checkUserInterrupt();
+  };
 
   for (int i = 0; i < x.size(); i++){
     if(log_every > 0){
       if (i % log_every == 0){
-        Rcpp::Rcout << Rcpp::as<std::string>(current_time()) << " Annotating text fragment " << i + 1 << "/" << x.size() << std::endl;  
-      }  
+        Rcpp::Rcout << Rcpp::as<std::string>(current_time()) << " Annotating text fragment " << i + 1 << "/" << x.size() << std::endl;
+      }
     }
     text   = Rcpp::as<std::string>(x[i]);
     doc_id = Rcpp::as<std::string>(docid[i]);
@@ -162,75 +217,32 @@ Rcpp::List udp_tokenise_tag_parse_basic(SEXP udmodel, Rcpp::StringVector x, Rcpp
           Rcpp::stop(error);
         }
       }
-      if (languagemodel_pipeline.parser != ufal::udpipe::pipeline::NONE){
+      if (!batch && languagemodel_pipeline.parser != ufal::udpipe::pipeline::NONE){
         if (!languagemodel_pipeline.m->parse(s, languagemodel_pipeline.parser, error)){
           Rcpp::stop(error);
         }
       }
-      //s.get_text(text);
-      //Rcpp::Rcout <<  text << "-" << int(s.words.size()) << "-" << int(s.empty_nodes.size()) << "\n";
-      size_t multiword_token = 0;
-      for(int idx = 1; idx < ((int)(s.words.size())); idx++){
-        //size_t token_start;
-        //size_t token_end;
-        //s.words[idx].get_token_range(token_start, token_end);
-        //out_start.push_back((int)token_start);
-        //out_end.push_back((int)token_end);
-        if (multiword_token < s.multiword_tokens.size() && idx == s.multiword_tokens[multiword_token].id_first) {
-          // add multi-word token: only token_id, form and misc known for multi-word tokens
-          out_doc_id.push_back(doc_id);
-          out_sentence_id.push_back(sentence_id);
-          out_term_id.push_back(idx + multiword_token);
-          out_token_id.push_back(std::to_string(s.multiword_tokens[multiword_token].id_first) + '-' + std::to_string(s.multiword_tokens[multiword_token].id_last));
-          out_form.push_back(s.multiword_tokens[multiword_token].form);
-          out_misc.push_back(s.multiword_tokens[multiword_token].misc);
-          multiword_token++;
-          out_lemma.push_back(NA_STRING);
-          out_upos.push_back(NA_STRING);
-          out_xpos.push_back(NA_STRING);  
-          out_feats.push_back(NA_STRING); 
-          out_head.push_back(NA_INTEGER); 
-          out_dep_rel.push_back(NA_STRING); 
-          //out_deps.push_back(NA_STRING); 
-        }
-        out_doc_id.push_back(doc_id);
-        out_sentence_id.push_back(sentence_id);
-        out_term_id.push_back(idx + multiword_token);
-        out_token_id.push_back(std::to_string(s.words[idx].id));
-        out_form.push_back(s.words[idx].form);
-        if(!s.words[idx].lemma.empty()) out_lemma.push_back(s.words[idx].lemma); else out_lemma.push_back(NA_STRING);
-        if(!s.words[idx].upostag.empty()) out_upos.push_back(s.words[idx].upostag); else out_upos.push_back(NA_STRING);
-        if(!s.words[idx].xpostag.empty()) out_xpos.push_back(s.words[idx].xpostag); else out_xpos.push_back(NA_STRING);
-        if(!s.words[idx].feats.empty()) out_feats.push_back(s.words[idx].feats); else out_feats.push_back(NA_STRING);
-        if(s.words[idx].head >= 0) out_head.push_back(s.words[idx].head); else out_head.push_back(NA_INTEGER);
-        if(!s.words[idx].deprel.empty()) out_dep_rel.push_back(s.words[idx].deprel); else out_dep_rel.push_back(NA_STRING);
-        //if(!s.words[idx].deps.empty()) out_deps.push_back(s.words[idx].deps); else out_deps.push_back(NA_STRING);
-        if(!s.words[idx].misc.empty()) out_misc.push_back(s.words[idx].misc); else out_misc.push_back(NA_STRING);
-        //if(s.words[idx].id > 0){
-        //Rcpp::Rcout << "sentence" << sentence_id << " word " << idx << "\n";
-        //Rcpp::Rcout <<  idx << ": " << s.words[idx].lemma << "\n";
-        //if(!s.words[idx].form.empty()) out_lemma.push_back(s.words[idx].form);
-        //}
-      }
+      if (batch) {
+        sentences.push_back(std::move(s));
+        positions.emplace_back(i, sentence_id);
+        if (sentences.size() == 1024) flush();
+      } else emit(s, doc_id, sentence_id);
     }
   }
-  
-  // Return
+  flush();
+
   Rcpp::List output = Rcpp::List::create(Rcpp::Named("doc_id") = out_doc_id,
-                                         Rcpp::Named("sentence_id") = out_sentence_id, 
-                                         //Rcpp::Named("start") = out_start,
-                                         //Rcpp::Named("end") = out_end,
+                                         Rcpp::Named("sentence_id") = out_sentence_id,
                                          Rcpp::Named("term_id") = out_term_id,
                                          Rcpp::Named("token_id") = out_token_id,
                                          Rcpp::Named("token") = out_form,
-                                         Rcpp::Named("lemma") = out_lemma,
-                                         Rcpp::Named("upos") = out_upos,
-                                         Rcpp::Named("xpos") = out_xpos,
-                                         Rcpp::Named("feats") = out_feats,
+                                         Rcpp::Named("lemma") = nullable_column(out_lemma),
+                                         Rcpp::Named("upos") = nullable_column(out_upos),
+                                         Rcpp::Named("xpos") = nullable_column(out_xpos),
+                                         Rcpp::Named("feats") = nullable_column(out_feats),
                                          Rcpp::Named("head_token_id") = out_head,
-                                         Rcpp::Named("dep_rel") = out_dep_rel,
-                                         //Rcpp::Named("deps") = out_deps,
-                                         Rcpp::Named("misc") = out_misc);
+                                         Rcpp::Named("dep_rel") = nullable_column(out_dep_rel),
+                                         Rcpp::Named("misc") = nullable_column(out_misc, &out_token_id));
   return output;
 }
 

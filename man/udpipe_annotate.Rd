@@ -43,10 +43,13 @@ are put after each other using the semicolon as separation.}
 If positive it prints out a message before each \code{trace} number of elements of \code{x} for which annotation is to be executed,
 allowing you to see how much of the text is already annotated. Defaults to FALSE (no progress shown).}
 
-\item{...}{currently not used}
+\item{...}{Supply \code{basic = TRUE} for a token data frame. With this output,
+\code{metal = TRUE} enables experimental batched parsing on macOS with the
+default tokenizer and parser and tracing disabled. Small batches and unavailable
+GPU operations use the CPU. GPU arithmetic can affect close scores.}
 }
 \value{
-a list with 3 elements
+With \code{basic = TRUE}, a token data frame. Otherwise, a list with 3 elements
 \itemize{
  \item x: The \code{x} character vector with text.
  \item conllu: A character vector of length 1 containing the annotated result of the annotation flow in CONLL-U format.

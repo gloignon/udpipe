@@ -1617,6 +1617,7 @@ class parser {
   virtual ~parser() {};
 
   virtual void parse(tree& t, unsigned beam_size = 0, double* cost = nullptr) const = 0;
+  virtual void parse_batch(vector<tree>& trees, unsigned beam_size) const = 0;
 
   enum { NO_CACHE = 0, FULL_CACHE = 2147483647};
   static parser* load(const char* file, unsigned cache = 1000);
@@ -1916,12 +1917,14 @@ class model_morphodita_parsito : public model {
   virtual bool tag(sentence& s, const string& options, string& error) const override;
   virtual bool parse(sentence& s, const string& options, string& error) const override;
 
+  bool parse_batch(vector<sentence>& sentences, string& error) const;
   static model* load(istream& is);
 
  private:
   model_morphodita_parsito(unsigned version);
   unsigned version;
   enum { VERSION_LATEST = 3 };
+  static constexpr unsigned default_beam_size = 5;
 
   unique_ptr<morphodita::tokenizer_factory> tokenizer_factory;
   unique_ptr<multiword_splitter> splitter;
@@ -1947,6 +1950,8 @@ class model_morphodita_parsito : public model {
     named_values::map options;
   };
   mutable threadsafe_stack<parser_cache> parser_caches;
+  void make_tree(const sentence& s, parsito::tree& tree) const;
+  static void apply_tree(sentence& s, const parsito::tree& tree);
 
   bool parse(sentence& s, const string& options, string& error, double* cost) const;
 
@@ -2412,30 +2417,50 @@ bool model_morphodita_parsito::parse(sentence& s, const string& options, string&
   parser_cache* c = parser_caches.pop();
   if (!c) c = new parser_cache();
 
-  int beam_search = 5;
+  int beam_search = default_beam_size;
   if (!named_values::parse(options, c->options, error))
     return false;
   if (c->options.count("beam_search"))
     if (!parse_int(c->options["beam_search"], "beam_search", beam_search, error))
       return false;
 
-  c->tree.clear();
-  for (size_t i = 1; i < s.words.size(); i++) {
-    c->tree.add_node(string());
-    normalize_form(s.words[i].form, c->tree.nodes.back().form);
-    normalize_lemma(s.words[i].lemma, c->tree.nodes.back().lemma);
-    c->tree.nodes.back().upostag.assign(s.words[i].upostag);
-    c->tree.nodes.back().xpostag.assign(s.words[i].xpostag);
-    c->tree.nodes.back().feats.assign(s.words[i].feats);
-    c->tree.nodes.back().deps.assign(s.words[i].deps);
-    c->tree.nodes.back().misc.assign(s.words[i].misc);
-  }
-
+  make_tree(s, c->tree);
   parser->parse(c->tree, beam_search, cost);
-  for (size_t i = 1; i < s.words.size(); i++)
-    s.set_head(i, c->tree.nodes[i].head, c->tree.nodes[i].deprel);
+  apply_tree(s, c->tree);
 
   parser_caches.push(c);
+  return true;
+}
+void model_morphodita_parsito::make_tree(const sentence& s, parsito::tree& tree) const {
+  tree.clear();
+  for (size_t i = 1; i < s.words.size(); i++) {
+    tree.add_node(string());
+    normalize_form(s.words[i].form, tree.nodes.back().form);
+    normalize_lemma(s.words[i].lemma, tree.nodes.back().lemma);
+    tree.nodes.back().upostag.assign(s.words[i].upostag);
+    tree.nodes.back().xpostag.assign(s.words[i].xpostag);
+    tree.nodes.back().feats.assign(s.words[i].feats);
+    tree.nodes.back().deps.assign(s.words[i].deps);
+    tree.nodes.back().misc.assign(s.words[i].misc);
+  }
+
+}
+void model_morphodita_parsito::apply_tree(sentence& s, const parsito::tree& tree) {
+  for (size_t i = 1; i < s.words.size(); i++)
+    s.set_head(i, tree.nodes[i].head, tree.nodes[i].deprel);
+}
+bool parse_batch(const model* m, vector<sentence>& sentences, string& error) {
+  const auto* implementation = dynamic_cast<const model_morphodita_parsito*>(m);
+  if (implementation) return implementation->parse_batch(sentences, error);
+  for (auto& s : sentences) if (!m->parse(s, model::DEFAULT, error)) return false;
+  return true;
+}
+bool model_morphodita_parsito::parse_batch(vector<sentence>& sentences, string& error) const {
+  if (!parser) return error.assign("No parser defined for the UDPipe model!"), false;
+  vector<parsito::tree> trees(sentences.size());
+  for (size_t i = 0; i < trees.size(); ++i) make_tree(sentences[i], trees[i]);
+  parser->parse_batch(trees, default_beam_size);
+  for (size_t i = 0; i < trees.size(); ++i) apply_tree(sentences[i], trees[i]);
   return true;
 }
 
@@ -15298,11 +15323,13 @@ class neural_network {
   };
 
   void propagate(const vector<embedding>& embeddings, const vector<const vector<int>*>& embedding_ids_sequences,
-                 vector<float>& hidden_layer, vector<float>& outcomes, const embeddings_cache* cache = nullptr, bool softmax = true, product_memo* memo = nullptr) const;
+                 vector<float>& hidden_layer, vector<float>& outcomes, const embeddings_cache* cache = nullptr, bool softmax = true, product_memo* memo = nullptr, bool hidden_only = false) const;
 
   void load(binary_decoder& data);
   void generate_tanh_cache();
   void generate_embeddings_cache(const vector<embedding>& embeddings, embeddings_cache& cache, unsigned max_words) const;
+  static void normalize(vector<float>& outcomes);
+  friend class parser_nn;
 
  private:
   friend class neural_network_trainer;
@@ -15350,7 +15377,7 @@ void neural_network::load(binary_decoder& data) {
 }
 
 void neural_network::propagate(const vector<embedding>& embeddings, const vector<const vector<int>*>& embedding_ids_sequences,
-                               vector<float>& hidden_layer, vector<float>& outcomes, const embeddings_cache* cache, bool softmax, product_memo* memo) const {
+                               vector<float>& hidden_layer, vector<float>& outcomes, const embeddings_cache* cache, bool softmax, product_memo* memo, bool hidden_only) const {
   assert(!weights[0].empty());
   assert(!weights[1].empty());
   for (auto&& embedding_ids : embedding_ids_sequences) if (embedding_ids) assert(embeddings.size() == embedding_ids->size());
@@ -15424,6 +15451,7 @@ void neural_network::propagate(const vector<embedding>& embeddings, const vector
       break;
   }
 
+  if (hidden_only) return;
   float* __restrict output = outcomes.data();
   for (unsigned i = 0; i < hidden_layer_size; i++) {
     const float value = hidden_layer[i];
@@ -15434,17 +15462,19 @@ void neural_network::propagate(const vector<embedding>& embeddings, const vector
   for (unsigned i = 0; i < outcomes_size; i++) // Bias
     outcomes[i] += weights[1][hidden_layer_size][i];
 
-  // Softmax if requested
-  if (softmax) {
-    float max = outcomes[0];
-    for (unsigned i = 1; i < outcomes_size; i++) if (outcomes[i] > max) max = outcomes[i];
+  if (softmax) normalize(outcomes);
+}
 
-    float sum = 0;
-    for (unsigned i = 0; i < outcomes_size; i++) sum += (outcomes[i] = exp(outcomes[i] - max));
-    sum = 1 / sum;
+void neural_network::normalize(vector<float>& outcomes) {
+  const unsigned outcomes_size = outcomes.size();
+  float max = outcomes[0];
+  for (unsigned i = 1; i < outcomes_size; i++) if (outcomes[i] > max) max = outcomes[i];
 
-    for (unsigned i = 0; i < outcomes_size; i++) outcomes[i] *= sum;
-  }
+  float sum = 0;
+  for (unsigned i = 0; i < outcomes_size; i++) sum += (outcomes[i] = exp(outcomes[i] - max));
+  sum = 1 / sum;
+
+  for (unsigned i = 0; i < outcomes_size; i++) outcomes[i] *= sum;
 }
 
 void neural_network::generate_tanh_cache() {
@@ -16259,6 +16289,7 @@ class parser_nn : public parser {
   parser_nn(bool versioned);
 
   virtual void parse(tree& t, unsigned beam_size = 0, double* cost = nullptr) const override;
+  void parse_batch(vector<tree>& trees, unsigned beam_size) const override;
 
  protected:
   virtual void load(binary_decoder& data, unsigned cache) override;
@@ -16324,6 +16355,10 @@ class parser_nn : public parser {
     vector<beam_size_alternative> bs_alternatives;
   };
   mutable threadsafe_stack<workspace> workspaces;
+  workspace* start_beam(tree& t, unsigned beam_size) const;
+  void extract_beam(workspace* w, size_t iteration, size_t candidate) const;
+  bool advance_beam(workspace* w, size_t iteration, unsigned beam_size, const float*& scores) const;
+  void finish_beam(workspace* w, size_t iteration, double* cost) const;
 };
 
 } // namespace parsito
@@ -16465,7 +16500,70 @@ void parser_nn::parse_greedy(tree& t, double* cost) const {
   workspaces.push(w);
 }
 
+#ifdef __APPLE__
+bool metal_projection(const float* input, const float* weights, float* output,
+                      unsigned rows, unsigned hidden, unsigned classes);
+#endif
+
+void parser_nn::parse_batch(vector<tree>& trees, unsigned beam_size) const {
+  const unsigned hidden = network.weights[1].size() - 1;
+  const unsigned classes = network.weights[1].front().size();
+  vector<float> weights, inputs, scores;
+  for (const auto& row : network.weights[1]) weights.insert(weights.end(), row.begin(), row.end());
+  vector<workspace*> active;
+  active.reserve(trees.size());
+  for (auto& t : trees) active.push_back(start_beam(t, beam_size));
+  neural_network::product_memo products;
+
+  for (size_t step = 0; !active.empty(); ++step) {
+    // Collect candidates in the same order in which advance_beam consumes them.
+    inputs.clear();
+    products.trim();
+    for (auto* w : active) {
+      for (size_t c = 0; c < w->bs_confs_size[step & 1]; ++c) {
+        if (w->bs_confs[step & 1][c].conf.final()) continue;
+        extract_beam(w, step, c);
+        network.propagate(embeddings, w->extracted_embeddings, w->network_buffer,
+                          w->outcomes, &embeddings_cache, true, &products, true);
+        inputs.insert(inputs.end(), w->network_buffer.begin(), w->network_buffer.end());
+      }
+    }
+    const unsigned rows = inputs.size() / hidden;
+    scores.resize(size_t(rows) * classes);
+    bool projected = false;
+#ifdef __APPLE__
+    if (rows >= 256)
+      projected = metal_projection(inputs.data(), weights.data(), scores.data(), rows, hidden, classes);
+#endif
+    if (!projected) {
+      for (unsigned r = 0; r < rows; ++r) {
+        float* output = scores.data() + r * classes;
+        fill_n(output, classes, 0.f);
+        for (unsigned k = 0; k < hidden; ++k)
+          for (unsigned j = 0; j < classes; ++j)
+            output[j] += inputs[r * hidden + k] * weights[k * classes + j];
+        for (unsigned j = 0; j < classes; ++j) output[j] += weights[hidden * classes + j];
+      }
+    }
+    const float* cursor = scores.data();
+    size_t remaining = 0;
+    for (auto* w : active) {
+      if (advance_beam(w, step, beam_size, cursor)) finish_beam(w, step + 1, nullptr);
+      else active[remaining++] = w;
+    }
+    active.resize(remaining);
+  }
+}
+
 void parser_nn::parse_beam_search(tree& t, unsigned beam_size, double* cost) const {
+  auto* w = start_beam(t, beam_size);
+  const float* scores = nullptr;
+  size_t iteration = 0;
+  while (!advance_beam(w, iteration, beam_size, scores)) ++iteration;
+  finish_beam(w, iteration + 1, cost);
+}
+
+parser_nn::workspace* parser_nn::start_beam(tree& t, unsigned beam_size) const {
   assert(system);
 
   // Retrieve or create workspace
@@ -16495,75 +16593,89 @@ void parser_nn::parse_beam_search(tree& t, unsigned beam_size, double* cost) con
       w->embeddings[i][j] = embeddings[j].lookup_word(w->embeddings_values[i][j], w->word_buffer);
     }
   }
+  return w;
+}
 
-  // Compute which transitions to perform and perform them
-  size_t iteration = 0;
-  for (bool all_final = false; !all_final; iteration++) {
-    all_final = true;
-    w->bs_alternatives.clear();
+void parser_nn::extract_beam(workspace* w, size_t iteration, size_t candidate) const {
+  auto& bs_conf = w->bs_confs[iteration & 1][candidate];
+  auto& t = *bs_conf.conf.t;
+  bs_conf.refresh_tree();
+  // Update embeddings for all nodes
+  for (size_t i = 0; i < t.nodes.size(); i++)
+    for (size_t j = 0; j < embeddings.size(); j++) {
+      values[j].extract(t.nodes[i], w->word);
+      if (w->word != w->embeddings_values[i][j]) {
+        w->embeddings[i][j] = embeddings[j].lookup_word(w->word, w->word_buffer);
+        w->embeddings_values[i][j].assign(w->word);
+      }
+    }
 
-    for (size_t c = 0; c < w->bs_confs_size[iteration & 1]; c++) {
-      auto& bs_conf = w->bs_confs[iteration & 1][c];
+  // Extract nodes from the configuration
+  nodes.extract(bs_conf.conf, w->extracted_nodes);
+  w->extracted_embeddings.resize(w->extracted_nodes.size());
+  for (size_t i = 0; i < w->extracted_nodes.size(); i++)
+    w->extracted_embeddings[i] = w->extracted_nodes[i] >= 0 ? &w->embeddings[w->extracted_nodes[i]] : nullptr;
 
-      if (bs_conf.conf.final()) {
+}
+
+bool parser_nn::advance_beam(workspace* w, size_t iteration, unsigned beam_size, const float*& scores) const {
+  bool all_final = true;
+  w->bs_alternatives.clear();
+
+  for (size_t c = 0; c < w->bs_confs_size[iteration & 1]; c++) {
+    auto& bs_conf = w->bs_confs[iteration & 1][c];
+
+    if (bs_conf.conf.final()) {
+      if (w->bs_alternatives.size() == beam_size) {
+        if (bs_conf.cost <= w->bs_alternatives[0].cost) continue;
+        pop_heap(w->bs_alternatives.begin(), w->bs_alternatives.end());
+        w->bs_alternatives.pop_back();
+      }
+      w->bs_alternatives.emplace_back(&bs_conf, -1, bs_conf.cost);
+      push_heap(w->bs_alternatives.begin(), w->bs_alternatives.end());
+      continue;
+    }
+    all_final = false;
+    if (scores) {
+      const size_t count = network.weights[1].front().size();
+      w->outcomes.assign(scores, scores + count);
+      scores += count;
+      neural_network::normalize(w->outcomes);
+    } else {
+      extract_beam(w, iteration, c);
+      network.propagate(embeddings, w->extracted_embeddings, w->network_buffer, w->outcomes, &embeddings_cache, true, &w->products);
+    }
+
+    // Store all alternatives
+    for (unsigned i = 0; i < w->outcomes.size(); i++)
+      if (system->applicable(bs_conf.conf, i)) {
+        double cost = (bs_conf.cost * iteration + log(w->outcomes[i])) / (iteration + 1);
         if (w->bs_alternatives.size() == beam_size) {
-          if (bs_conf.cost <= w->bs_alternatives[0].cost) continue;
+          if (cost <= w->bs_alternatives[0].cost) continue;
           pop_heap(w->bs_alternatives.begin(), w->bs_alternatives.end());
           w->bs_alternatives.pop_back();
         }
-        w->bs_alternatives.emplace_back(&bs_conf, -1, bs_conf.cost);
+        w->bs_alternatives.emplace_back(&bs_conf, i, cost);
         push_heap(w->bs_alternatives.begin(), w->bs_alternatives.end());
-        continue;
       }
-      all_final = false;
-
-      bs_conf.refresh_tree();
-      // Update embeddings for all nodes
-      for (size_t i = 0; i < t.nodes.size(); i++)
-        for (size_t j = 0; j < embeddings.size(); j++) {
-          values[j].extract(t.nodes[i], w->word);
-          if (w->word != w->embeddings_values[i][j]) {
-            w->embeddings[i][j] = embeddings[j].lookup_word(w->word, w->word_buffer);
-            w->embeddings_values[i][j].assign(w->word);
-          }
-        }
-
-      // Extract nodes from the configuration
-      nodes.extract(bs_conf.conf, w->extracted_nodes);
-      w->extracted_embeddings.resize(w->extracted_nodes.size());
-      for (size_t i = 0; i < w->extracted_nodes.size(); i++)
-        w->extracted_embeddings[i] = w->extracted_nodes[i] >= 0 ? &w->embeddings[w->extracted_nodes[i]] : nullptr;
-
-      // Classify using neural network
-      network.propagate(embeddings, w->extracted_embeddings, w->network_buffer, w->outcomes, &embeddings_cache, true, &w->products);
-
-      // Store all alternatives
-      for (unsigned i = 0; i < w->outcomes.size(); i++)
-        if (system->applicable(bs_conf.conf, i)) {
-          double cost = (bs_conf.cost * iteration + log(w->outcomes[i])) / (iteration + 1);
-          if (w->bs_alternatives.size() == beam_size) {
-            if (cost <= w->bs_alternatives[0].cost) continue;
-            pop_heap(w->bs_alternatives.begin(), w->bs_alternatives.end());
-            w->bs_alternatives.pop_back();
-          }
-          w->bs_alternatives.emplace_back(&bs_conf, i, cost);
-          push_heap(w->bs_alternatives.begin(), w->bs_alternatives.end());
-        }
-    }
-
-    w->bs_confs_size[(iteration + 1) & 1] = 0;
-    for (auto&& alternative : w->bs_alternatives) {
-      auto& bs_conf_new = w->bs_confs[(iteration + 1) & 1][w->bs_confs_size[(iteration + 1) & 1]++];
-      bs_conf_new = *alternative.bs_conf;
-      bs_conf_new.cost = alternative.cost;
-      if (alternative.transition >= 0) {
-        bs_conf_new.refresh_tree();
-        system->perform(bs_conf_new.conf, alternative.transition);
-        bs_conf_new.save_tree();
-      }
-    }
   }
 
+  w->bs_confs_size[(iteration + 1) & 1] = 0;
+  for (auto&& alternative : w->bs_alternatives) {
+    auto& bs_conf_new = w->bs_confs[(iteration + 1) & 1][w->bs_confs_size[(iteration + 1) & 1]++];
+    bs_conf_new = *alternative.bs_conf;
+    bs_conf_new.cost = alternative.cost;
+    if (alternative.transition >= 0) {
+      bs_conf_new.refresh_tree();
+      system->perform(bs_conf_new.conf, alternative.transition);
+      bs_conf_new.save_tree();
+    }
+  }
+  return all_final;
+}
+
+void parser_nn::finish_beam(workspace* w, size_t iteration, double* cost) const {
+  auto& t = *w->bs_confs[iteration & 1][0].conf.t;
   // Return the best tree
   size_t best = 0;
   for (size_t i = 1; i < w->bs_confs_size[iteration & 1]; i++)

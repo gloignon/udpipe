@@ -22,8 +22,11 @@
 #' @param trace A non-negative integer indicating to show progress on the annotation. 
 #' If positive it prints out a message before each \code{trace} number of elements of \code{x} for which annotation is to be executed,
 #' allowing you to see how much of the text is already annotated. Defaults to FALSE (no progress shown).
-#' @param ... currently not used
-#' @return a list with 3 elements
+#' @param ... Supply \code{basic = TRUE} for a token data frame. With this output,
+#'   \code{metal = TRUE} enables experimental batched parsing on macOS with the
+#'   default tokenizer and parser and tracing disabled. Small batches and unavailable
+#'   GPU operations use the CPU. GPU arithmetic can affect close scores.
+#' @return With \code{basic = TRUE}, a token data frame. Otherwise, a list with 3 elements
 #' \itemize{
 #'  \item x: The \code{x} character vector with text.
 #'  \item conllu: A character vector of length 1 containing the annotated result of the annotation flow in CONLL-U format.
@@ -114,14 +117,21 @@ udpipe_annotate <- function(object, x, doc_id = paste("doc", seq_along(x), sep="
     as.character(Sys.time())
   }
   ## Annotate
-  if("basic" %in% names(list(...))){
-    ## Undocumented as not frequently tested up to now
-    x <- mapply(x = x, doc_id = doc_id, FUN = function(x, doc_id, tokenizer, tagger, parser, log_every, log_now){
-      udp_tokenise_tag_parse_basic(object$model, x, doc_id, tokenizer, tagger, parser, log_every, log_now)
-    }, MoreArgs = list(tokenizer = tokenizer, tagger = tagger, parser = parser, log_every = log_every, log_now = log_now), 
-    SIMPLIFY = FALSE)
-    x <- data.table::rbindlist(x)
-    x <- setDF(x)
+  options <- list(...)
+  if ("basic" %in% names(options)) {
+    # Preserve per-document tracing and input handling for custom formats.
+    if (length(x) && !is.object(x) && !is.object(doc_id) && identical(tokenizer, "tokenizer") && identical(log_every, 0L)) {
+      x <- udp_tokenise_tag_parse_basic(object$model, x, doc_id, tokenizer, tagger, parser, log_every, log_now,
+                                        metal = isTRUE(options[["metal"]]))
+      x <- data.table::setDF(x)
+    } else {
+      x <- mapply(x = x, doc_id = doc_id, FUN = function(x, doc_id, tokenizer, tagger, parser, log_every, log_now){
+        udp_tokenise_tag_parse_basic(object$model, x, doc_id, tokenizer, tagger, parser, log_every, log_now)
+      }, MoreArgs = list(tokenizer = tokenizer, tagger = tagger, parser = parser, log_every = log_every, log_now = log_now),
+      SIMPLIFY = FALSE)
+      x <- data.table::rbindlist(x)
+      x <- setDF(x)
+    }
     if(nrow(x) > 0){
       feats <- c("doc_id", "token", "lemma", "upos", "xpos", "feats", "dep_rel", "misc")
       x[, feats] <- lapply(x[, feats], FUN = function(x){
@@ -311,11 +321,10 @@ read_connlu <- function(x, is_udpipe_annotation = FALSE, ...){
 #' @param object either an object of class \code{udpipe_model} as returned by \code{\link{udpipe_load_model}},
 #' the path to the file on disk containing the udpipe model or the language as defined by \code{\link{udpipe_download_model}}. 
 #' If the language is provided, it will download the model using \code{\link{udpipe_download_model}}.
-#' @param parallel.cores integer indicating the number of parallel cores to use to speed up the annotation. Defaults to 1 (use only 1 single thread). \cr
-#' If more than 1 is specified, it uses parallel::mclapply (unix) or parallel::clusterApply (windows) to run annotation in parallel. In order to do this on Windows it runs first parallel::makeCluster to set up a local socket cluster, on unix it just uses forking to parallelise the annotation.\cr
-#' Only set this if you have more than 1 CPU at disposal and you have large amount of data to annotate as setting up a parallel backend also takes some time plus 
-#' annotations will run in chunks set by \code{parallel.chunksize} and for each parallel chunk the udpipe model will be loaded which takes also some time.\cr
-#' If \code{parallel.cores} is bigger than 1 and \code{object} is of class \code{udpipe_model}, it will load the corresponding file from the model again in each parallel chunk.
+#' @param parallel.cores Number of workers. Defaults to one. On Unix, CPU workers
+#'   inherit the model loaded in the parent R session. Windows and Metal requests
+#'   use socket workers that each load a copy of the model. For parallel CPU
+#'   annotation on macOS, use \code{parallel.cores} without \code{metal = TRUE}.
 #' @param parallel.chunksize integer with the size of the chunks of text to be annotated in parallel. If not provided, defaults to the size of \code{x} divided by \code{parallel.cores}. Only used in case \code{parallel.cores} is bigger than 1.
 #' @param ... other elements to pass on to \code{\link{udpipe_annotate}} and \code{\link{udpipe_download_model}}
 #' @return a data.frame with one row per doc_id and term_id containing all the tokens in the data, the lemma, the part of speech tags,
@@ -406,41 +415,31 @@ udpipe <- function(x, object, parallel.cores = 1L, parallel.chunksize, ...) {
         names(x) <- seq_len(size)
       }
     }
-    #requireNamespace(package = "parallel")
-    if(inherits(object, "udpipe_model")){
-      stopifnot(file.exists(object$file))
-      object <- object$file
-    }
+    parallel.cores <- min(parallel.cores, size)
+    # Forked workers inherit the loaded model and the parent keeps it for future calls.
+    # Metal needs a fresh process rather than a fork of an initialized GPU runtime.
+    use_fork <- .Platform$OS.type == "unix" && !isTRUE(list(...)[["metal"]])
+    object <- getmodel(object, ...)
+    if (!use_fork) object <- object$file
     if(missing(parallel.chunksize)){
       parallel.chunksize <- ceiling(size / parallel.cores)
     }
     parallel.chunksize <- as.integer(parallel.chunksize)
-    stopifnot(parallel.chunksize >= 0)
+    stopifnot(length(parallel.chunksize) == 1L, parallel.chunksize > 0L)
     
-    chunks <- rep(seq_len(ceiling(size / parallel.chunksize)), length.out = size)
-    chunks <- sort(chunks, decreasing = FALSE)
+    chunks <- ceiling(seq_len(size) / parallel.chunksize)
     anno <- split(x, f = chunks)
-    if(.Platform$OS.type %in% c("unix")) {
-      anno <- parallel::mclapply(anno, 
-                                 FUN = function(x, object, parallel.chunksize, ...){
-                                   udpipefast::udpipe(x, object, parallel.cores = 1, parallel.chunksize = parallel.chunksize, ...) 
-                                 }, 
-                                 object = object,
-                                 parallel.chunksize = parallel.chunksize, 
-                                 mc.cores = parallel.cores, 
-                                 ...)
-    }else if(.Platform$OS.type %in% c("windows")){
-      cl   <- parallel::makeCluster(parallel.cores)
+    if (use_fork) {
+      anno <- parallel::mclapply(anno, annotate_chunk, object = object,
+                                 mc.cores = parallel.cores, mc.set.seed = FALSE, ...)
+    } else {
+      cl <- parallel::makeCluster(min(parallel.cores, length(anno)))
       on.exit(parallel::stopCluster(cl))
-      anno <- parallel::parLapply(cl = cl, 
-                                  X = anno, 
-                                  fun = function(x, object, parallel.chunksize, ...){
-                                    udpipefast::udpipe(x, object, parallel.cores = 1, parallel.chunksize = parallel.chunksize,...) 
-                                  }, object = object, parallel.chunksize = parallel.chunksize, ...)
-      
-    }else{
-      stop(paste("unknown platform:", .Platform$OS.type))
+      anno <- parallel::parLapply(cl, anno, annotate_chunk, object = object, ...)
     }
+    failed <- vapply(anno, inherits, logical(1), "try-error")
+    if (any(failed)) stop(as.character(anno[[which(failed)[1L]]]), call. = FALSE)
+    if (any(vapply(anno, is.null, logical(1)))) stop("An annotation worker returned no result")
     anno <- data.table::rbindlist(anno)
     anno <- data.table::setDF(anno)
   }else{
@@ -448,6 +447,10 @@ udpipe <- function(x, object, parallel.cores = 1L, parallel.chunksize, ...) {
   }
 }
 
+
+annotate_chunk <- function(x, object, ...) {
+  udpipe(x, object, parallel.cores = 1L, ...)
+}
 
 getmodel <- function(object, ...){
   ## It already a loaded udpipe model
