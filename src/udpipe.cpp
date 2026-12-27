@@ -3,6 +3,7 @@
 // This file is a bundle of all sources and headers of UDPipe library.
 // Comments and copyrights of all individual files are kept.
 
+#include <type_traits>
 #include <algorithm>
 #include <atomic>
 #ifdef __APPLE__
@@ -9549,6 +9550,14 @@ struct feature_sequences<ElementaryFeatures, Map>::cache {
     cache_element(int elements) : key(vli<elementary_feature_value>::max_length() * elements), key_size(0), score(0) {}
   };
   vector<cache_element> caches;
+
+  // Tagging with a loaded model compares the feature values themselves and encodes a key only
+  // for a new lookup. Scores of the persistent map never change, so recent ones are kept in a
+  // direct-mapped table for each sequence. Training keeps the original path.
+  static const bool persistent = std::is_same<Map, persistent_feature_sequence_map>::value;
+  static const unsigned max_values = 4, recent_bits = 10;
+  struct value_score { elementary_feature_value values[max_values]; bool valid; feature_sequence_score score; };
+  vector<value_score> last, recent;
   vector<const per_tag_features*> window;
   vector<char> key;
   feature_sequences_score score;
@@ -9565,6 +9574,10 @@ struct feature_sequences<ElementaryFeatures, Map>::cache {
     }
     key.resize(max_sequence_elements * vli<elementary_feature_value>::max_length());
     window.resize(max_window_size);
+    if (persistent) {
+      last.assign(self.sequences.size(), value_score());
+      recent.assign(self.sequences.size() << recent_bits, value_score());
+    }
   }
 };
 
@@ -9588,6 +9601,8 @@ void feature_sequences<ElementaryFeatures, Map>::initialize_sentence(const vecto
   c.score = 0;
   for (auto&& cache : c.caches)
     cache.key_size = cache.score = 0;
+  for (auto&& last : c.last)
+    last.valid = false, last.score = 0;
 }
 
 template <class ElementaryFeatures, class Map>
@@ -9603,6 +9618,59 @@ feature_sequences_score feature_sequences<ElementaryFeatures, Map>::score(int fo
 
   // Compute the score
   feature_sequences_score result = c.score;
+  if (cache::persistent) {
+    const int forms_size = c.forms->size();
+    for (unsigned i = 0; i < sequences.size(); i++) {
+      if (tags_unchanged >= sequences[i].dependant_range)
+        break;
+
+      const auto& elements = sequences[i].elements;
+      const unsigned size = elements.size();
+      auto& last = c.last[i];
+      elementary_feature_value values[cache::max_values] = {0, 0, 0, 0};
+      char* key = c.key.data();
+      bool known = size > 0;
+      for (unsigned j = 0; j < size; j++) {
+        const auto& element = elements[j];
+        const int index = form_index + element.sequence_index;
+        elementary_feature_value value;
+        if (element.type == PER_FORM)
+          value = index < 0 || index >= forms_size ? elementary_feature_empty : c.elementary_per_form[index].values[element.elementary_index];
+        else if (element.type == PER_TAG)
+          value = index < 0 ? elementary_feature_empty : c.window[-element.sequence_index]->values[element.elementary_index];
+        else
+          value = dynamic.values[element.elementary_index];
+        if (value == elementary_feature_unknown) { known = false; break; }
+        if (size <= cache::max_values) values[j] = value;
+        else vli<elementary_feature_value>::encode(value, key);
+      }
+
+      result -= last.score;
+      if (!known) {
+        last.score = 0;
+        last.valid = false;
+      } else if (size > cache::max_values) {
+        last.score = scores[i].score(c.key.data(), key - c.key.data());
+      } else if (!last.valid || memcmp(values, last.values, sizeof(values))) {
+        uint64_t low, high;
+        memcpy(&low, values, 8);
+        memcpy(&high, values + 2, 8);
+        const uint64_t mixed = (low ^ (high * 0x9E3779B97F4A7C15ull)) * 0xD6E8FEB86659FD93ull;
+        auto& entry = c.recent[(size_t(i) << cache::recent_bits) + (mixed >> (64 - cache::recent_bits))];
+        if (!entry.valid || memcmp(values, entry.values, sizeof(values))) {
+          for (unsigned j = 0; j < size; j++) vli<elementary_feature_value>::encode(values[j], key);
+          entry.score = scores[i].score(c.key.data(), key - c.key.data());
+          memcpy(entry.values, values, sizeof(values));
+          entry.valid = true;
+        }
+        last = entry;
+      }
+      result += last.score;
+    }
+    c.score = result;
+    return result;
+  }
+
   for (unsigned i = 0; i < sequences.size(); i++) {
     if (tags_unchanged >= sequences[i].dependant_range)
       break;
@@ -15218,8 +15286,19 @@ class neural_network {
  public:
   typedef vector<vector<vector<float>>> embeddings_cache;
 
+  // Products of input weights and embeddings outside embeddings_cache, computed on first use.
+  // Owned by one parser workspace, so it is never shared between threads.
+  struct product_memo {
+    struct entry { vector<float> products; vector<char> ready; };
+    vector<unordered_map<unsigned, entry>> words;
+    size_t entries = 0;
+    static const size_t max_entries = 2048;
+    // Called between sentences, when no product is in use.
+    void trim() { if (entries > max_entries) { words.clear(); entries = 0; } }
+  };
+
   void propagate(const vector<embedding>& embeddings, const vector<const vector<int>*>& embedding_ids_sequences,
-                 vector<float>& hidden_layer, vector<float>& outcomes, const embeddings_cache* cache = nullptr, bool softmax = true) const;
+                 vector<float>& hidden_layer, vector<float>& outcomes, const embeddings_cache* cache = nullptr, bool softmax = true, product_memo* memo = nullptr) const;
 
   void load(binary_decoder& data);
   void generate_tanh_cache();
@@ -15271,7 +15350,7 @@ void neural_network::load(binary_decoder& data) {
 }
 
 void neural_network::propagate(const vector<embedding>& embeddings, const vector<const vector<int>*>& embedding_ids_sequences,
-                               vector<float>& hidden_layer, vector<float>& outcomes, const embeddings_cache* cache, bool softmax) const {
+                               vector<float>& hidden_layer, vector<float>& outcomes, const embeddings_cache* cache, bool softmax, product_memo* memo) const {
   assert(!weights[0].empty());
   assert(!weights[1].empty());
   for (auto&& embedding_ids : embedding_ids_sequences) if (embedding_ids) assert(embeddings.size() == embedding_ids->size());
@@ -15294,6 +15373,26 @@ void neural_network::propagate(const vector<embedding>& embeddings, const vector
           const float* precomputed = cache->at(i)[word].data() + sequence * hidden_layer_size;
           for (unsigned j = 0; j < hidden_layer_size; j++)
             hidden_layer[j] += precomputed[j];
+        } else if (memo) {
+          if (memo->words.size() < embeddings.size()) memo->words.resize(embeddings.size());
+          auto& entry = memo->words[i][word];
+          if (entry.ready.empty()) {
+            entry.ready.assign(embedding_ids_sequences.size(), 0);
+            entry.products.assign(embedding_ids_sequences.size() * hidden_layer_size, 0);
+            memo->entries++;
+          }
+          float* __restrict products = entry.products.data() + sequence * hidden_layer_size;
+          if (!entry.ready[sequence]) {
+            const float* embedding = embeddings[i].weight(word);
+            for (unsigned j = 0; j < embeddings[i].dimension; j++) {
+              const float value = embedding[j];
+              const float* __restrict input = weights[0][index + j].data();
+              for (unsigned k = 0; k < hidden_layer_size; k++) products[k] += value * input[k];
+            }
+            entry.ready[sequence] = 1;
+          }
+          float* __restrict hidden = hidden_layer.data();
+          for (unsigned j = 0; j < hidden_layer_size; j++) hidden[j] += products[j];
         } else {
           // Compute directly
           const float* embedding = embeddings[i].weight(word);
@@ -15325,9 +15424,13 @@ void neural_network::propagate(const vector<embedding>& embeddings, const vector
       break;
   }
 
-  for (unsigned i = 0; i < hidden_layer_size; i++)
+  float* __restrict output = outcomes.data();
+  for (unsigned i = 0; i < hidden_layer_size; i++) {
+    const float value = hidden_layer[i];
+    const float* __restrict output_weights = weights[1][i].data();
     for (unsigned j = 0; j < outcomes_size; j++)
-      outcomes[j] += hidden_layer[i] * weights[1][i][j];
+      output[j] += value * output_weights[j];
+  }
   for (unsigned i = 0; i < outcomes_size; i++) // Bias
     outcomes[i] += weights[1][hidden_layer_size][i];
 
@@ -16194,6 +16297,7 @@ class parser_nn : public parser {
     vector<const vector<int>*> extracted_embeddings;
 
     vector<float> outcomes, network_buffer;
+    neural_network::product_memo products;
 
     // Beam-size structures
     struct beam_size_configuration {
@@ -16309,6 +16413,7 @@ void parser_nn::parse_greedy(tree& t, double* cost) const {
   // Retrieve or create workspace
   workspace* w = workspaces.pop();
   if (!w) w = new workspace(single_root);
+  w->products.trim();
 
   // Create configuration
   w->conf.init(&t);
@@ -16333,7 +16438,7 @@ void parser_nn::parse_greedy(tree& t, double* cost) const {
       w->extracted_embeddings[i] = w->extracted_nodes[i] >= 0 ? &w->embeddings[w->extracted_nodes[i]] : nullptr;
 
     // Classify using neural network
-    network.propagate(embeddings, w->extracted_embeddings, w->network_buffer, w->outcomes, &embeddings_cache, cost ? true : false);
+    network.propagate(embeddings, w->extracted_embeddings, w->network_buffer, w->outcomes, &embeddings_cache, cost ? true : false, &w->products);
 
     // Find most probable applicable transition
     int best = -1;
@@ -16366,6 +16471,7 @@ void parser_nn::parse_beam_search(tree& t, unsigned beam_size, double* cost) con
   // Retrieve or create workspace
   workspace* w = workspaces.pop();
   if (!w) w = new workspace(single_root);
+  w->products.trim();
 
   // Allocate and initialize configuration
   for (int i = 0; i < 2; i++) {
@@ -16429,7 +16535,7 @@ void parser_nn::parse_beam_search(tree& t, unsigned beam_size, double* cost) con
         w->extracted_embeddings[i] = w->extracted_nodes[i] >= 0 ? &w->embeddings[w->extracted_nodes[i]] : nullptr;
 
       // Classify using neural network
-      network.propagate(embeddings, w->extracted_embeddings, w->network_buffer, w->outcomes, &embeddings_cache);
+      network.propagate(embeddings, w->extracted_embeddings, w->network_buffer, w->outcomes, &embeddings_cache, true, &w->products);
 
       // Store all alternatives
       for (unsigned i = 0; i < w->outcomes.size(); i++)
