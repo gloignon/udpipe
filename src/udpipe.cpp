@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <dispatch/dispatch.h>
 #include <functional>
 #include <initializer_list>
 #include <iomanip>
@@ -13368,15 +13369,19 @@ bool gru_tokenizer_network_trainer<D>::train(unsigned url_email_tokenizer, unsig
           instance_output[i].w[j] = projection_fwd.original.b[j];
       }
 
-      for (int dir = 0; dir < 2; dir++) {
+      // Consume the same draws in direction and time order before starting workers.
+      for (auto* direction : {&gru_fwd, &gru_bwd})
+        for (auto& mask : direction->dropouts)
+          for (int j = 0; j < D; j++)
+            mask.w[0][j] = dropout && dropout_distribution(generator) ? 0.f : dropout_multiplier;
+
+      auto recurrent = [&](size_t dir) {
         auto& gru = dir == 0 ? gru_fwd : gru_bwd;
-        auto& projection = dir == 0 ? projection_fwd : projection_bwd;
 
         gru.states[0].clear();
         for (size_t i = 0; i < segment; i++) {
           auto& embedding = chosen_embeddings[dir == 0 ? i : segment - 1 - i];
           auto& embedding_dropout = embedding_dropouts[dir == 0 ? i : segment - 1 - i];
-          auto& output = instance_output[dir == 0 ? i : segment - 1 - i];
 
           for (int j = 0; j < D; j++) {
             gru.updates[i].w[0][j] = gru.X_z.original.b[j];
@@ -13398,8 +13403,26 @@ bool gru_tokenizer_network_trainer<D>::train(unsigned url_email_tokenizer, unsig
           }
 
           for (int j = 0; j < D; j++)
-            gru.dropouts[i].w[0][j] = dropout && dropout_distribution(generator) ? 0.f : dropout_multiplier * gru.states[i+1].w[0][j];
+            if (gru.dropouts[i].w[0][j]) gru.dropouts[i].w[0][j] *= gru.states[i+1].w[0][j];
+        }
+      };
+      const char* workers = std::getenv("UDPIPE_TOKENIZER_THREADS");
+      if (workers && std::strcmp(workers, "2") == 0) {
+        dispatch_apply_f(2, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), &recurrent,
+                       [](void* context, size_t dir) {
+                         (*static_cast<decltype(recurrent)*>(context))(dir);
+                       });
+      } else {
+        recurrent(0);
+        recurrent(1);
+      }
 
+      // Accumulate both projections in the original order.
+      for (int dir = 0; dir < 2; dir++) {
+        auto& gru = dir == 0 ? gru_fwd : gru_bwd;
+        auto& projection = dir == 0 ? projection_fwd : projection_bwd;
+        for (size_t i = 0; i < segment; i++) {
+          auto& output = instance_output[dir == 0 ? i : segment - 1 - i];
           for (int j = 0; j < 3; j++)
             for (int k = 0; k < D; k++)
               output.w[j] += projection.original.w[j][k] * gru.dropouts[i].w[0][k];
