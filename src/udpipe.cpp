@@ -15459,6 +15459,13 @@ class neural_network_trainer {
     vector<vector<float>> weights_batch[2];
     vector<vector<vector<float>>> error_embedding;
     vector<vector<unsigned>> error_embedding_nonempty;
+    bool parallel = false;
+    struct input_block {
+      unsigned index, width;
+      const float* input;
+      float* error;
+    };
+    vector<input_block> blocks;
 
     // Trainer data
     struct trainer_data {
@@ -15795,45 +15802,61 @@ void neural_network_trainer::backpropagate_template(vector<embedding>& embedding
     for (auto&& i : w.hidden_kept)
       w.error_hidden[i] *= dropout_factor;
   }
-  // Update weights[0] and backpropagate to error_embedding
+  // Prepare all buffers before either worker starts. A repeated embedding
+  // can appear in several input positions, so split by dimension, not position.
+  w.blocks.clear();
   unsigned index = 0;
   for (auto&& embedding_ids : embedding_ids_sequences)
-    // Note: The unnecessary brackets on the following for cycle are needed
-    // to compile on VS 2015 Update 3, which otherwise fail to compile it.
-    for (unsigned i = 0; i < embeddings.size(); i++) {
+    for (unsigned i = 0; i < embeddings.size(); ++i) {
+      const unsigned width = embeddings[i].dimension;
       if (embedding_ids && (*embedding_ids)[i] >= 0) {
-        int embedding_id = (*embedding_ids)[i];
-
-        float* error_embedding = nullptr; // Accumulate embedding error if required
-        if (embeddings[i].can_update_weights(embedding_id)) {
-          if (w.error_embedding[i].size() <= unsigned(embedding_id)) w.error_embedding[i].resize(embedding_id + 1);
-          if (w.error_embedding[i][embedding_id].empty()) {
-            w.error_embedding[i][embedding_id].assign(embeddings[i].dimension, 0);
-            w.error_embedding_nonempty[i].emplace_back(embedding_id);
+        const int id = (*embedding_ids)[i];
+        float* error = nullptr;
+        if (embeddings[i].can_update_weights(id)) {
+          auto& errors = w.error_embedding[i];
+          if (errors.size() <= unsigned(id)) errors.resize(id + 1);
+          if (errors[id].empty()) {
+            errors[id].assign(width, 0);
+            w.error_embedding_nonempty[i].emplace_back(id);
           }
-          error_embedding = w.error_embedding[i][embedding_id].data();
+          error = errors[id].data();
         }
+        w.blocks.push_back({index, width, embeddings[i].weight(id), error});
+      }
+      index += width;
+    }
 
-        const float* embedding = embeddings[i].weight(embedding_id);
-        for (unsigned dimension = embeddings[i].dimension; dimension; dimension--, index++, embedding++, error_embedding += !!error_embedding)
-          if (w.input_dropout.empty() || !w.input_dropout[index]) {
-            if (error_embedding)
-              for (auto&& j : w.hidden_kept)
-                *error_embedding += network.weights[0][index][j] * w.error_hidden[j];
-            auto& gradient = w.weights_batch[0][index];
-            if (gradient.empty()) gradient.resize(hidden_layer_size);
-            if (w.hidden_dropout.empty()) {
-              for (size_t j = 0; j < hidden_layer_size; ++j)
-                gradient[j] += *embedding * w.error_hidden[j];
-            } else {
-              for (auto&& j : w.hidden_kept)
-                gradient[j] += *embedding * w.error_hidden[j];
-            }
-          }
-      } else {
-        index += embeddings[i].dimension;
+  auto accumulate = [&](size_t part, bool split) {
+    for (const auto& block : w.blocks) {
+      const unsigned middle = block.width / 2;
+      const unsigned first = part ? middle : 0;
+      const unsigned last = split && !part ? middle : block.width;
+      for (unsigned d = first; d < last; ++d) {
+        const unsigned row = block.index + d;
+        if (!w.input_dropout.empty() && w.input_dropout[row]) continue;
+        if (block.error)
+          for (auto&& j : w.hidden_kept)
+            block.error[d] += network.weights[0][row][j] * w.error_hidden[j];
+        auto& gradient = w.weights_batch[0][row];
+        if (gradient.empty()) gradient.resize(hidden_layer_size);
+        if (w.hidden_dropout.empty()) {
+          for (size_t j = 0; j < hidden_layer_size; ++j)
+            gradient[j] += block.input[d] * w.error_hidden[j];
+        } else {
+          for (auto&& j : w.hidden_kept)
+            gradient[j] += block.input[d] * w.error_hidden[j];
+        }
       }
     }
+  };
+#ifdef __APPLE__
+  if (w.parallel && index >= 512) {
+    dispatch_apply_f(2, DISPATCH_APPLY_AUTO, &accumulate, [](void* ctx, size_t part) {
+      (*static_cast<decltype(accumulate)*>(ctx))(part, true);
+    });
+  } else
+#endif
+    accumulate(0, false);
   // Bias
   {
     float negate_input_dropout = 1. - dropout_hidden;
@@ -16800,7 +16823,7 @@ void parser_nn_trainer::train(const string& transition_system_name, const string
       vector<unsigned> transitions_eval;
 #ifdef __APPLE__
       const char* threads = std::getenv("UDPIPE_PARSER_THREADS");
-      const bool use_workers = threads && std::strcmp(threads, "2") == 0;
+      workspace.parallel = threads && std::strcmp(threads, "2") == 0;
 #endif
 
       for (unsigned current_index; (current_index = atomic_index++) < permutation.size();) {
@@ -16961,7 +16984,7 @@ void parser_nn_trainer::train(const string& transition_system_name, const string
               }
             };
 #ifdef __APPLE__
-            if (use_workers && transitions_eval.size() > 1) {
+            if (workspace.parallel && transitions_eval.size() > 1) {
               dispatch_apply_f(2, DISPATCH_APPLY_AUTO, &evaluate, [](void* ctx, size_t part) {
                 (*static_cast<decltype(evaluate)*>(ctx))(part, 2);
               });
