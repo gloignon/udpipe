@@ -340,7 +340,7 @@ txt_previousgram <- function(x, n = 2, sep = " "){
 #' data.frame(x, y)
 #' 
 #' library(data.table)
-#' data(brussels_reviews_anno, package = "udpipe")
+#' data(brussels_reviews_anno, package = "udpipefast")
 #' x      <- as.data.table(brussels_reviews_anno)
 #' x      <- subset(x, doc_id %in% txt_sample(unique(x$doc_id), n = 10))
 #' x      <- x[, context := txt_context(lemma), by = list(doc_id, sentence_id)]
@@ -798,7 +798,7 @@ unique_identifier <- function(x, fields, start_from = 1L){
 #' @seealso \code{\link{strsplit.data.frame}}, \code{\link{paste}}
 #' @export
 #' @examples 
-#' data(brussels_reviews_anno, package = "udpipe")
+#' data(brussels_reviews_anno, package = "udpipefast")
 #' head(brussels_reviews_anno)
 #' x <- paste.data.frame(brussels_reviews_anno, 
 #'                       term = "lemma", 
@@ -841,7 +841,7 @@ paste.data.frame <- function(data, term, group, collapse=" "){
 #' @seealso \code{\link{paste.data.frame}}, \code{\link{strsplit}}
 #' @export
 #' @examples 
-#' data(brussels_reviews, package = "udpipe")
+#' data(brussels_reviews, package = "udpipefast")
 #' x <- strsplit.data.frame(brussels_reviews, term = "feedback", group = "id")
 #' head(x)
 #' x <- strsplit.data.frame(brussels_reviews, 

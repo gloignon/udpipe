@@ -17,7 +17,7 @@ token_id, token, lemma, upos, xpos, feats, head_token_id, deprel, dep_rel, misc
 Read in a CONLL-U file as a data.frame
 }
 \examples{
-file_conllu <- system.file(package = "udpipe", "dummydata", "traindata.conllu")
+file_conllu <- system.file(package = "udpipefast", "dummydata", "traindata.conllu")
 x <- udpipe_read_conllu(file_conllu)
 head(x)
 }

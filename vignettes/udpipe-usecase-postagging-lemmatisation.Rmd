@@ -47,7 +47,7 @@ In particular, in this report we focus on basic analytical use cases of pos tagg
 Let's start by annotating some text in Spanish. The annotated data.frame can next be used for basic text analytics. 
 
 ```{r}
-library(udpipe)
+library(udpipefast)
 ud_model <- udpipe_download_model(language = "spanish")
 ```
 

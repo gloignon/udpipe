@@ -28,17 +28,17 @@
 #' x <- cbind_morphological(x, term = "feats")
 #' }
 #' 
-#' f <- system.file(package = "udpipe", "dummydata", "traindata.conllu")
+#' f <- system.file(package = "udpipefast", "dummydata", "traindata.conllu")
 #' x <- udpipe_read_conllu(f)
 #' x <- cbind_morphological(x, term = "feats")
 #' 
-#' f <- system.file(package = "udpipe", "dummydata", "traindata.conllu")
+#' f <- system.file(package = "udpipefast", "dummydata", "traindata.conllu")
 #' x <- udpipe_read_conllu(f)
 #' x <- cbind_morphological(x, term = "feats", 
 #'                          which = c("Mood", "Gender", "VerbForm", "Polarity", "Polite"))
 #' 
 #' # extract all features from the feats column even if not present in the data
-#' f <- system.file(package = "udpipe", "dummydata", "traindata.conllu")
+#' f <- system.file(package = "udpipefast", "dummydata", "traindata.conllu")
 #' x <- udpipe_read_conllu(f)
 #' x <- cbind_morphological(x, term = "feats", 
 #'                          which = c("lexical", "inflectional_noun", "inflectional_verb"))

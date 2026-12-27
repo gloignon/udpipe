@@ -1,16 +1,18 @@
-Package: udpipe
+Package: udpipefast
 Type: Package
-Title: Tokenization, Parts of Speech Tagging, Lemmatization and Dependency
-    Parsing with the 'UDPipe' 'NLP' Toolkit
-Version: 0.8.16
-Maintainer: Jan Wijffels <jwijffels@bnosac.be>
+Title: Faster Fork of the 'udpipe' Package for Tokenization, Tagging,
+    Lemmatization and Dependency Parsing with the 'UDPipe' 'NLP' Toolkit
+Version: 0.8.16.1
+Maintainer: Guillaume Loignon <loignon.guillaume@uqam.ca>
 Authors@R: c(
-    person('Jan', 'Wijffels', role = c('aut', 'cre', 'cph'), email = 'jwijffels@bnosac.be', comment = 'R wrapper'), 
+    person('Guillaume', 'Loignon', role = c('ctb', 'cre'), email = 'loignon.guillaume@uqam.ca', comment = 'Speed changes and maintenance of this fork'), 
+    person('Jan', 'Wijffels', role = c('aut', 'cph'), email = 'jwijffels@bnosac.be', comment = 'R wrapper'), 
     person('BNOSAC', role = 'cph', comment = 'R wrapper'), 
     person("Institute of Formal and Applied Linguistics, Faculty of Mathematics and Physics, Charles University in Prague, Czech Republic", role = 'cph', comment = "src/udpipe.cpp & src/udpipe.h"), 
     person('Milan Straka', role = c('aut', 'cph'), email = 'straka@ufal.mff.cuni.cz', comment = "src/udpipe.cpp & src/udpipe.h"), 
     person('Jana Straková', role = c('ctb', 'cph'), email = 'strakova@ufal.mff.cuni.cz', comment = "src/udpipe.cpp & src/udpipe.h"))
-Description: This natural language processing toolkit provides language-agnostic
+Description: A modified version of the 'udpipe' package, with faster annotation and
+    parser training and the same functions. This natural language processing toolkit provides language-agnostic
     'tokenization', 'parts of speech tagging', 'lemmatization' and 'dependency
     parsing' of raw text. Next to text parsing, the package also allows you to train
     annotation models based on data of 'treebanks' in 'CoNLL-U' format as provided
@@ -25,7 +27,8 @@ Description: This natural language processing toolkit provides language-agnostic
     keyword detection (Rapid Automatic Keyword Extraction, noun phrase extraction, syntactical patterns) 
     sentiment scoring and semantic similarity analysis.
 License: MPL-2.0
-URL: https://bnosac.github.io/udpipe/en/index.html, https://github.com/bnosac/udpipe
+URL: https://github.com/gloignon/udpipe, https://github.com/bnosac/udpipe
+BugReports: https://github.com/gloignon/udpipe/issues
 Encoding: UTF-8
 Depends:
     R (>= 2.10)

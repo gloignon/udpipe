@@ -1,3 +1,10 @@
+## CHANGES IN udpipefast VERSION 0.8.16.1
+
+- Fork of udpipe 0.8.16, renamed to udpipefast so that both packages can be installed and loaded together. Function names are unchanged
+- Faster annotation with a trained model
+- Faster parser training. On macOS, set UDPIPE_PARSER_THREADS=2 to use two workers
+- Set UDPIPE_FAST_SAVE=1 to compress the trained parser faster, giving a slightly larger file
+
 ## CHANGES IN udpipe VERSION 0.8.16
 
 - Fix on the declaration of persistent_unordered_map for C++20

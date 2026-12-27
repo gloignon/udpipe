@@ -52,7 +52,7 @@ y <- txt_context(x, n = c(-1, 0), na.rm = TRUE)
 data.frame(x, y)
 
 library(data.table)
-data(brussels_reviews_anno, package = "udpipe")
+data(brussels_reviews_anno, package = "udpipefast")
 x      <- as.data.table(brussels_reviews_anno)
 x      <- subset(x, doc_id \%in\% txt_sample(unique(x$doc_id), n = 10))
 x      <- x[, context := txt_context(lemma), by = list(doc_id, sentence_id)]

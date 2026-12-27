@@ -39,7 +39,7 @@ Currently the package allows you to fit a text annotation model by using the fun
 Such at file basically looks like this, or has a similar format. You can just download these from https://universaldependencies.org for the language of your choice.
 
 ```{r}
-file_conllu <- system.file(package = "udpipe", "dummydata", "traindata.conllu")
+file_conllu <- system.file(package = "udpipefast", "dummydata", "traindata.conllu")
 file_conllu
 cat(head(readLines(file_conllu), 3), sep="\n")
 ```
@@ -49,7 +49,7 @@ Let's show how this training works on the toy CONLL-U file we just showed:
 
 
 ```{r}
-library(udpipe)
+library(udpipefast)
 m <- udpipe_train(file = "toymodel.udpipe", files_conllu_training = file_conllu, 
                   annotation_tokenizer = list(dimension = 16, 
                                               epochs = 1, 
@@ -271,7 +271,7 @@ The following code shows a complete training run on the German GSD treebank from
 
 ```{r, eval=FALSE}
 library(utils)
-library(udpipe)
+library(udpipefast)
 library(word2vec)
 
 ## Work on data from Universal Dependencies - German GSD treebank

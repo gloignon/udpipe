@@ -39,7 +39,7 @@ model <- udpipe_download_model(language = "dutch-lassysmall")
 if(!model$download_failed){
 ud_dutch <- udpipe_load_model(model$file_model)
 
-file_conllu <- system.file(package = "udpipe", "dummydata", "traindata.conllu")
+file_conllu <- system.file(package = "udpipefast", "dummydata", "traindata.conllu")
 metrics <- udpipe_accuracy(ud_dutch, file_conllu)
 metrics$accuracy
 metrics <- udpipe_accuracy(ud_dutch, file_conllu, 

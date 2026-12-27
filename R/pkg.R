@@ -4,7 +4,7 @@
 #' @importFrom methods cbind2 rbind2 as new setRefClass setMethod
 #' @importFrom Matrix sparseMatrix summary crossprod tcrossprod diag 
 #' @importFrom stats chisq.test
-#' @useDynLib udpipe
+#' @useDynLib udpipefast
 NULL
 
 

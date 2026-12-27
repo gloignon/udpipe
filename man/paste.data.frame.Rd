@@ -28,7 +28,7 @@ It concatenates text belonging to groups of data together in one string.
 The function is the inverse operation of \code{\link{strsplit.data.frame}}.
 }
 \examples{
-data(brussels_reviews_anno, package = "udpipe")
+data(brussels_reviews_anno, package = "udpipefast")
 head(brussels_reviews_anno)
 x <- paste.data.frame(brussels_reviews_anno, 
                       term = "lemma", 

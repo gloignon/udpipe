@@ -79,7 +79,7 @@ while the implementation in this package uses a more quick Rcpp implementation f
 extracting these kind of regular expression like phrases.
 }
 \examples{
-data(brussels_reviews_anno, package = "udpipe")
+data(brussels_reviews_anno, package = "udpipefast")
 x <- subset(brussels_reviews_anno, language \%in\% "fr")
 
 ## Find exactly this sequence of POS tags

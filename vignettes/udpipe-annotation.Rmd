@@ -53,7 +53,7 @@ Before you can start on performing the annotation, you need a model. Pre-trained
 For R users who want to use these open-sourced models provided by the UDPipe community and start on tagging, you can proceed as follows to download the model of the language of your choice. 
 
 ```{r}
-library(udpipe)
+library(udpipefast)
 dl <- udpipe_download_model(language = "dutch")
 str(dl)
 ```
@@ -65,7 +65,7 @@ knitr::opts_chunk$set(echo = TRUE, message = FALSE, comment = NA, eval = !dl$dow
 
 ### Build your own annotator models
 
-The udipe R package also allows you to easily train your own models, based on data in CONLL-U format, so that you can use these for your own commercial or non-commercial purposes. This is described in the other vignette of this package which you can view by the command `vignette("udpipe-train", package = "udpipe")`
+The udipe R package also allows you to easily train your own models, based on data in CONLL-U format, so that you can use these for your own commercial or non-commercial purposes. This is described in the other vignette of this package which you can view by the command `vignette("udpipe-train", package = "udpipefast")`
 `
 
 

@@ -1115,7 +1115,7 @@ dtm_conform <- function(dtm, rows, columns, fill){
       if(ncol(dtm) == 0){
         dtm <- methods::rbind2(dtm, extra)  
       }else{
-        dtm <- udpipe::dtm_rbind(dtm, extra)  
+        dtm <- udpipefast::dtm_rbind(dtm, extra)  
       }
     }  
   }
@@ -1291,7 +1291,7 @@ dtm_sample <- function(dtm, size = nrow(dtm), replace = FALSE, prob = NULL){
 #' }
 #' @seealso \url{https://en.wikipedia.org/wiki/Latent_semantic_analysis}
 #' @examples
-#' data("brussels_reviews_anno", package = "udpipe")
+#' data("brussels_reviews_anno", package = "udpipefast")
 #' x <- subset(brussels_reviews_anno, language %in% "nl" & (upos %in% "ADJ" | lemma %in% "niet"))
 #' dtm <- document_term_frequencies(x, document = "doc_id", term = "lemma")
 #' dtm <- document_term_matrix(dtm)

@@ -47,7 +47,7 @@ a Singular Value Decomposition (SVD) embedding matrix.\cr
 This can be used to easily construct a sentiment score based on the latent scale defined by a set of positive or negative terms.
 }
 \examples{
-data("brussels_reviews_anno", package = "udpipe")
+data("brussels_reviews_anno", package = "udpipefast")
 x <- subset(brussels_reviews_anno, language \%in\% "nl" & (upos \%in\% "ADJ" | lemma \%in\% "niet"))
 dtm <- document_term_frequencies(x, document = "doc_id", term = "lemma")
 dtm <- document_term_matrix(dtm)

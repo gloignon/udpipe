@@ -20,7 +20,7 @@ knitr::opts_chunk$set(echo = TRUE, message = FALSE, comment = NA, eval = TRUE)
 Install the R package. 
 
 ```{r, eval=FALSE}
-install.packages("udpipe")
+remotes::install_github("gloignon/udpipe@alsi")
 ```
 
 ## Example
@@ -28,7 +28,7 @@ install.packages("udpipe")
 Get your language model and start annotating.
 
 ```{r, results='hide'}
-library(udpipe)
+library(udpipefast)
 udmodel <- udpipe_download_model(language = "dutch")
 ```
 
@@ -46,7 +46,7 @@ x <- as.data.frame(x, detailed = TRUE)
 Or just do as follows.
 
 ```{r, results='hide', eval=FALSE}
-library(udpipe)
+library(udpipefast)
 x <- udpipe(x = "Ik ging op reis en ik nam mee: mijn laptop, mijn zonnebril en goed humeur.",
             object = "dutch")
 ```

@@ -15,17 +15,17 @@
 #' @param files_conllu_training a character vector of files in CONLL-U format used for training the model
 #' @param files_conllu_holdout a character vector of files in CONLL-U format used for holdout evalution of the model. This argument is optional.
 #' @param annotation_tokenizer a string containing options for the tokenizer. This can be either 'none' or 'default' or a list 
-#' of options as mentioned in the UDPipe manual. See the vignette \code{vignette("udpipe-train", package = "udpipe")} or
+#' of options as mentioned in the UDPipe manual. See the vignette \code{vignette("udpipe-train", package = "udpipefast")} or
 #' go directly to \url{https://ufal.mff.cuni.cz/udpipe/1/users-manual#model_training_tokenizer} for a full description of the options
 #' or see the examples below.
 #' Defaults to 'default'. If you specify 'none', the model will not be able to perform tokenization.
 #' @param annotation_tagger a string containing options for the pos tagger and lemmatiser. This can be either 'none' or 'default' or a list 
-#' of options as mentioned in the UDPipe manual. See the vignette \code{vignette("udpipe-train", package = "udpipe")} or
+#' of options as mentioned in the UDPipe manual. See the vignette \code{vignette("udpipe-train", package = "udpipefast")} or
 #' go directly to \url{https://ufal.mff.cuni.cz/udpipe/1/users-manual#model_training_tagger} for a full description of the options
 #' or see the examples below.
 #' Defaults to 'default'. If you specify 'none', the model will not be able to perform POS tagging or lemmatization.
 #' @param annotation_parser a string containing options for the dependency parser.  This can be either 'none' or 'default' or a list 
-#' of options as mentioned in the UDPipe manual. See the vignette \code{vignette("udpipe-train", package = "udpipe")} or
+#' of options as mentioned in the UDPipe manual. See the vignette \code{vignette("udpipe-train", package = "udpipefast")} or
 #' go directly to \url{https://ufal.mff.cuni.cz/udpipe/1/users-manual#model_training_parser} for a full description of the options
 #' or see the examples below.
 #' Defaults to 'default'. If you specify 'none', the model will not be able to perform dependency parsing.
@@ -56,7 +56,7 @@
 #' @export
 #' @examples 
 #' ## You need to have a file on disk in CONLL-U format, taking the toy example file put in the package
-#' file_conllu <- system.file(package = "udpipe", "dummydata", "traindata.conllu")
+#' file_conllu <- system.file(package = "udpipefast", "dummydata", "traindata.conllu")
 #' file_conllu
 #' cat(head(readLines(file_conllu), 3), sep="\n")
 #' 
@@ -64,7 +64,7 @@
 #' ##
 #' ## This is a toy example showing how to build a model, it is not a good model whatsoever, 
 #' ##   because model building takes more than 5 seconds this model is saved also in 
-#' ##   the file at system.file(package = "udpipe", "dummydata", "toymodel.udpipe")
+#' ##   the file at system.file(package = "udpipefast", "dummydata", "toymodel.udpipe")
 #' ##
 #' m <- udpipe_train(file = "toymodel.udpipe", files_conllu_training = file_conllu, 
 #'   annotation_tokenizer = list(dimension = 16, epochs = 1, batch_size = 100, dropout = 0.7), 
@@ -79,7 +79,7 @@
 #'      structured_interval = 10))
 #' }
 #' 
-#' file_model <- system.file(package = "udpipe", "dummydata", "toymodel.udpipe")
+#' file_model <- system.file(package = "udpipefast", "dummydata", "toymodel.udpipe")
 #' ud_toymodel <- udpipe_load_model(file_model)
 #' x <- udpipe_annotate(object = ud_toymodel, x = "Ik ging deze morgen naar de bakker brood halen.")
 #' x <- as.data.frame(x)
@@ -95,7 +95,7 @@
 #' head(udpipe_annotation_params$parser)
 #' \dontrun{
 #' ## More details in the package vignette:
-#' vignette("udpipe-train", package = "udpipe")
+#' vignette("udpipe-train", package = "udpipefast")
 #' }
 udpipe_train <- function(file = file.path(getwd(), "my_annotator.udpipe"), 
                          files_conllu_training, files_conllu_holdout = character(), 
@@ -158,7 +158,7 @@ udpipe_train <- function(file = file.path(getwd(), "my_annotator.udpipe"),
 #' if(!model$download_failed){
 #' ud_dutch <- udpipe_load_model(model$file_model)
 #' 
-#' file_conllu <- system.file(package = "udpipe", "dummydata", "traindata.conllu")
+#' file_conllu <- system.file(package = "udpipefast", "dummydata", "traindata.conllu")
 #' metrics <- udpipe_accuracy(ud_dutch, file_conllu)
 #' metrics$accuracy
 #' metrics <- udpipe_accuracy(ud_dutch, file_conllu, 
@@ -204,7 +204,7 @@ udpipe_accuracy <- function(object,
 #' token_id, token, lemma, upos, xpos, feats, head_token_id, deprel, dep_rel, misc
 #' @export
 #' @examples 
-#' file_conllu <- system.file(package = "udpipe", "dummydata", "traindata.conllu")
+#' file_conllu <- system.file(package = "udpipefast", "dummydata", "traindata.conllu")
 #' x <- udpipe_read_conllu(file_conllu)
 #' head(x)
 udpipe_read_conllu <- function(file){
@@ -242,7 +242,7 @@ udpipe_read_conllu <- function(file){
 #' @export
 #' @references \url{https://universaldependencies.org/format.html}
 #' @examples 
-#' file_conllu <- system.file(package = "udpipe", "dummydata", "traindata.conllu")
+#' file_conllu <- system.file(package = "udpipefast", "dummydata", "traindata.conllu")
 #' x <- udpipe_read_conllu(file_conllu)
 #' str(x)
 #' conllu <- as_conllu(x)

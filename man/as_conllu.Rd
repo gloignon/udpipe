@@ -36,7 +36,7 @@ have the following meaning
 The tokens in the data.frame should be ordered as they appear in the sentence.
 }
 \examples{
-file_conllu <- system.file(package = "udpipe", "dummydata", "traindata.conllu")
+file_conllu <- system.file(package = "udpipefast", "dummydata", "traindata.conllu")
 x <- udpipe_read_conllu(file_conllu)
 str(x)
 conllu <- as_conllu(x)

@@ -1,5 +1,5 @@
 # if(FALSE){
-#   library(udpipe)
+#   library(udpipefast)
 #   txt <- "  Maxime  y su mujer\\ hicieron que nuestra estancia 
 #     fuera lo mas comoda posible. \n  
 #     El primer dia Maxime nos espero hasta tarde para recibirnos y 
@@ -22,8 +22,8 @@
 #   original <- udpipe_reconstruct(sentence_id = x$sentence_id, token = x$token, token_id = x$token_id, misc = x$misc)
 #   
 #   ## TEST
-#   library(udpipe)
-#   data(brussels_reviews, package = "udpipe")
+#   library(udpipefast)
+#   data(brussels_reviews, package = "udpipefast")
 #   comments <- subset(brussels_reviews, language %in% "es")
 #   comments <- data.frame(doc_id = comments$id, text = comments$feedback, stringsAsFactors = FALSE)
 #   x <- udpipe(comments, "spanish-ancora", trace = 50)

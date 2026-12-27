@@ -33,7 +33,7 @@ Let's show this.
 Let's start by annotating some text in French. The annotated data.frame can next be used for basic text analytics. 
 
 ```{r}
-library(udpipe)
+library(udpipefast)
 ud_model <- udpipe_download_model(language = "french")
 ```
 

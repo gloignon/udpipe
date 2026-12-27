@@ -1,4 +1,6 @@
-# udpipe - R package for Tokenization, Tagging, Lemmatization and Dependency Parsing Based on UDPipe 
+# udpipefast - Faster Fork of the udpipe R Package
+
+This is a modified version of [bnosac/udpipe](https://github.com/bnosac/udpipe) 0.8.16, by Jan Wijffels and BNOSAC. It annotates text and trains parsers faster. The functions, arguments and model files are the same, so replace `udpipe::` with `udpipefast::` to use it. Both packages can be installed and loaded together. The rest of this page comes from the original package.
 
 This repository contains an R package which is an Rcpp wrapper around the UDPipe C++ library (http://ufal.mff.cuni.cz/udpipe, https://github.com/ufal/udpipe).
 
@@ -23,25 +25,25 @@ The package is available under the Mozilla Public License Version 2.0.
 Installation can be done as follows. Please visit the package documentation at https://bnosac.github.io/udpipe/en and look at the R package vignettes for further details.
 
 ```
-install.packages("udpipe")
-vignette("udpipe-tryitout", package = "udpipe")
-vignette("udpipe-annotation", package = "udpipe")
-vignette("udpipe-universe", package = "udpipe")
-vignette("udpipe-usecase-postagging-lemmatisation", package = "udpipe")
+remotes::install_github("gloignon/udpipe@alsi", build_vignettes = TRUE)
+vignette("udpipe-tryitout", package = "udpipefast")
+vignette("udpipe-annotation", package = "udpipefast")
+vignette("udpipe-universe", package = "udpipefast")
+vignette("udpipe-usecase-postagging-lemmatisation", package = "udpipefast")
 # An overview of keyword extraction techniques: https://bnosac.github.io/udpipe/docs/doc7.html
-vignette("udpipe-usecase-topicmodelling", package = "udpipe")
-vignette("udpipe-parallel", package = "udpipe")
-vignette("udpipe-train", package = "udpipe")
+vignette("udpipe-usecase-topicmodelling", package = "udpipefast")
+vignette("udpipe-parallel", package = "udpipefast")
+vignette("udpipe-train", package = "udpipefast")
 ```
 
-For installing the development version of this package: `remotes::install_github("bnosac/udpipe", build_vignettes = TRUE)`
+For the original package: `install.packages("udpipe")`
 
 ## Example
 
 Currently the package allows you to do tokenisation, tagging, lemmatization and dependency parsing with one convenient function called `udpipe`
 
 ```
-library(udpipe)
+library(udpipefast)
 udmodel <- udpipe_download_model(language = "dutch")
 udmodel
 
@@ -89,7 +91,7 @@ These are provided for many languages at https://universaldependencies.org, most
 How this is done is detailed in the package vignette.
 
 ```
-vignette("udpipe-train", package = "udpipe")
+vignette("udpipe-train", package = "udpipefast")
 ```
 
 

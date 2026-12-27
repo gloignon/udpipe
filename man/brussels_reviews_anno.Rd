@@ -27,7 +27,7 @@ sort(table(brussels_reviews_anno$xpos))
 ## brussels_reviews_anno dataset based on the udpipe library, do as follows
 ##
 
-library(udpipe)
+library(udpipefast)
 library(data.table)
 data(brussels_reviews)
 

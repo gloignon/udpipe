@@ -26,7 +26,7 @@ Annotations can take a while if you have quite some text to annotate. Luckily pe
 - Get your data as a data.frame with columns doc_id and text
 
 ```{r}
-library(udpipe)
+library(udpipefast)
 data(brussels_reviews)
 x <- subset(brussels_reviews, language %in% "fr")
 x <- data.frame(doc_id = x$id, text = x$feedback, stringsAsFactors = FALSE)
@@ -87,7 +87,7 @@ annotation <- udpipe(x, path, parallel.cores = 2)
 Another possibility is to use the future.apply R package. Below is a snippet how such a parallel annotation looks like with that package
 
 ```
-library(udpipe)
+library(udpipefast)
 library(data.table)
 library(future.apply)
 data(brussels_reviews)

@@ -359,14 +359,14 @@ syntaxpatterns <- setRefClass("syntaxpatterns",
 
 
 if(FALSE){
-  #library(udpipe)
+  #library(udpipefast)
   library(data.table)
-  x <- udpipe::udpipe("His was talking about marshmallows in New York which was utter bullshit", "english-ewt")
+  x <- udpipefast::udpipe("His was talking about marshmallows in New York which was utter bullshit", "english-ewt")
   x <- setDT(x)
-  x <- udpipe::cbind_dependencies(x, type = "parent_rowid")
-  x <- udpipe::cbind_dependencies(x, type = "child_rowid")
-  #x <- udpipe::cbind_dependencies(x, type = "parent_rowid", recursive = TRUE)
-  #x <- udpipe::cbind_dependencies(x, type = "child_rowid", recursive = TRUE)
+  x <- udpipefast::cbind_dependencies(x, type = "parent_rowid")
+  x <- udpipefast::cbind_dependencies(x, type = "child_rowid")
+  #x <- udpipefast::cbind_dependencies(x, type = "parent_rowid", recursive = TRUE)
+  #x <- udpipefast::cbind_dependencies(x, type = "child_rowid", recursive = TRUE)
   saveRDS(x, file = "x.rds")
   library(data.table)
   x <- readRDS("x.rds")

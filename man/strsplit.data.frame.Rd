@@ -35,7 +35,7 @@ Obtain a tokenised data frame by splitting text alongside a regular expression.
 This is the inverse operation of \code{\link{paste.data.frame}}.
 }
 \examples{
-data(brussels_reviews, package = "udpipe")
+data(brussels_reviews, package = "udpipefast")
 x <- strsplit.data.frame(brussels_reviews, term = "feedback", group = "id")
 head(x)
 x <- strsplit.data.frame(brussels_reviews, 
